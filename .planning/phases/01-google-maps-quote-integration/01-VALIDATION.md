@@ -32,14 +32,14 @@ No separate unit-test command currently exists. Do not add a test dependency unl
 
 ## Per-Task Verification Map
 
-| Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
-|---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 1-01-01 | 01 | 1 | LOC-01, LOC-02, LOC-03, LOC-04 | T-1-01 | Unselected text and invalid coordinates never reach route handler | manual/live | `npm.cmd run lint` | N/A — manual | ⬜ pending |
-| 1-01-02 | 01 | 1 | LOC-05, LOC-06 | T-1-01 | GPS permission errors leave manual selection available; swap exchanges endpoint data | manual | `npm.cmd run lint` | N/A — manual | ⬜ pending |
-| 1-01-03 | 01 | 1 | ROUTE-01, ROUTE-02, ROUTE-03, ROUTE-04 | T-1-01 | Validate coordinates; keep server key private; clear stale results; no fallback fare | manual/live/fault | `npm.cmd run lint` | N/A — manual | ⬜ pending |
-| 1-01-04 | 01 | 1 | FARE-01, FARE-02, FARE-03, FARE-04, FARE-05 | — | Derive one quote from configured rates; missing/zero rates remain zero | manual/arithmetic | `npm.cmd run build` | N/A — manual | ⬜ pending |
-| 1-01-05 | 01 | 1 | BOOK-01, UX-01 | — | Keep enquiry and WhatsApp behavior; responsive changes stay in quote form | manual/regression | `npm.cmd run build` | N/A — manual | ⬜ pending |
-| 1-01-06 | 01 | 1 | SEC-01, TEST-01, TEST-02 | T-1-01 | Browser key referrer/API-restricted; Routes key is server-only and API-restricted | security/live/manual | `npm.cmd run build` | N/A — manual | ⬜ pending |
+| Task ID | Plan | Task | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
+|---------|------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
+| 1-01-01 | 01 | Task 1: Wire selected Places to a real Routes result and configured quote | 1 | LOC-01, LOC-02, LOC-03, LOC-04 | T-01-01 | Unselected text and invalid coordinates never reach route handler | manual/live | `npm.cmd run lint` | N/A — manual | ⬜ pending |
+| 1-02-01 | 02 | Task 1: Add GPS and swap interactions with visible status | 2 | LOC-05, LOC-06 | T-01-06, T-01-07 | GPS permission errors leave manual selection available; swap exchanges endpoint data | manual | `npm.cmd run lint` | N/A — manual | ⬜ pending |
+| 1-01-02 | 01 | Task 2: Harden route failures and stale-response handling | 1 | ROUTE-01, ROUTE-02, ROUTE-03, ROUTE-04 | T-01-02, T-01-03, T-01-04, T-01-05 | Validate coordinates; keep server key private; clear stale results; no fallback fare | manual/live/fault | `npm.cmd run lint` | N/A — manual | ⬜ pending |
+| 1-02-02 | 02 | Task 2: Make one consistent actual-route and configured-fare model | 2 | FARE-01, FARE-02, FARE-03, FARE-04, FARE-05 | T-01-08, T-01-09 | Derive one quote from configured rates; missing/zero rates remain zero | manual/arithmetic | `npm.cmd run build` | N/A — manual | ⬜ pending |
+| 1-03-01 | 03 | Task 1: Preserve existing enquiry and WhatsApp booking handoff | 3 | BOOK-01 | T-01-10 | Keep enquiry and WhatsApp behavior; route-gate existing booking submission | manual/regression | `npm.cmd run build` | N/A — manual | ⬜ pending |
+| 1-03-02 | 03 | Task 2: Complete live Places/Routes, security, and browser matrix sign-off | 3 | UX-01, SEC-01, TEST-01, TEST-02 | T-01-11, T-01-12, T-01-13 | Responsive UI remains usable; browser key is referrer/API-restricted; Routes key is server-only and API-restricted | security/live/manual | `npm.cmd run build` | N/A — manual | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
