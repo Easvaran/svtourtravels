@@ -234,7 +234,7 @@ Validate finite lat/lng bounds, require `distanceMeters` and a parseable `durati
 **Server key pattern**:
 
 ```tsx
-const serverKey = process.env.GOOGLE_MAPS_SERVER_API_KEY;
+const serverKey = process.env.GOOGLE_MAPS_ROUTES_API_KEY;
 ```
 
 The variable name is the research recommendation. Never prefix it with `NEXT_PUBLIC_`. The key must remain absent from client imports and bundles.
@@ -254,7 +254,7 @@ NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=<browser-maps-key>
 Add:
 
 ```dotenv
-GOOGLE_MAPS_SERVER_API_KEY=<server-routes-key>
+GOOGLE_MAPS_ROUTES_API_KEY=<server-routes-key>
 ```
 
 Do not add or document secret values in source or planning files.
