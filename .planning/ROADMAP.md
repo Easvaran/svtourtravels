@@ -26,7 +26,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. With a successful route and active vehicle, customers see actual route distance separately from billed distance and a fare breakdown using the existing 130 km minimum, existing rounding, configured one-way rate and one-time allowance (zero/missing values are zero), for both trip types; unconfigured extra charges are clearly identified as extra.
   4. Quote progression and booking submission are unavailable until the current endpoint pair has a successful route; one-way/round-trip controls, return-date behavior, vehicle selection, enquiry submission, and WhatsApp handoff continue to work with the displayed quote and fare.
   5. Focused verification covers both autocomplete inputs, GPS success and failure outcomes, text invalidation, swapping, route/API failures and real route metrics, fare/minimum and both trip types, mobile presentation, and enquiry/WhatsApp regression; browser credentials are appropriately referrer/API-restricted and the Routes credential remains server-only and absent from client bundles.
-**Plans**: TBD
+**Plans**: 3 plans
+**Plan List**:
+- [ ] 01-01-PLAN.md — Route-and-fare tracer through Places and server-side Routes
+- [ ] 01-02-PLAN.md — GPS, swap, and configured transparent fare behavior
+- [ ] 01-03-PLAN.md — Booking regression and live credential/API sign-off
 **UI hint**: yes
 
 ## Progress
