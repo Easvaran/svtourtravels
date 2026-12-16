@@ -1,28 +1,33 @@
 import { NextResponse, NextRequest } from "next/server";
+import { requiresAdminForApi } from "./lib/admin-api-auth";
+import { verifyAdminSessionToken } from "./lib/admin-auth";
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  const token = request.cookies.get("admin_auth")?.value;
+  const isAuthenticated = await verifyAdminSessionToken(token);
 
-  // Define which paths are public and which are protected
+  if (path.startsWith("/api/") && requiresAdminForApi(path, request.method)) {
+    if (!isAuthenticated) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    return NextResponse.next();
+  }
+
   const isPublicPath = path === "/login" || path === "/admin/login";
   const isAdminPath = path.startsWith("/admin") && path !== "/admin/login";
 
-  const token = request.cookies.get("admin_auth")?.value;
-
-  // Redirect authenticated users away from login page
-  if (isPublicPath && token) {
+  if (isPublicPath && isAuthenticated) {
     return NextResponse.redirect(new URL("/admin", request.url));
   }
 
-  // Redirect unauthenticated users to login page from admin pages
-  if (isAdminPath && !token) {
+  if (isAdminPath && !isAuthenticated) {
     return NextResponse.redirect(new URL("/admin/login", request.url));
   }
 
   return NextResponse.next();
 }
 
-// See "Matching Paths" below to learn more
 export const config = {
-  matcher: ["/admin/:path*", "/login"],
+  matcher: ["/admin/:path*", "/login", "/api/:path*"],
 };

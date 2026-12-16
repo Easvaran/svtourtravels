@@ -1,61 +1,78 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { XCircle, ArrowLeft, MessageCircle, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { XCircle, ArrowLeft, MessageCircle, RefreshCw, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useSettings } from "@/lib/SettingsContext";
 
 export default function PaymentFailedPage() {
   const { settings } = useSettings();
+  const [retryHref, setRetryHref] = useState("/");
+
+  useEffect(() => {
+    const reference = new URLSearchParams(window.location.search).get("reference");
+    if (reference && sessionStorage.getItem(`sv-booking-access:${reference}`)) {
+      setRetryHref(`/payment?reference=${encodeURIComponent(reference)}`);
+    }
+  }, []);
 
   return (
-    <main className="min-h-screen bg-gray-50 flex items-center justify-center p-4 pt-32 pb-24">
+    <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4 py-10">
       <motion.div 
-        initial={{ opacity: 0, scale: 0.9 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className="max-w-xl w-full bg-white rounded-[3rem] p-10 md:p-16 text-center shadow-2xl shadow-gray-200 border border-gray-100 space-y-8"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="max-w-xl w-full bg-white rounded-3xl p-7 md:p-12 text-center shadow-xl shadow-slate-200/70 border border-slate-200 space-y-7"
       >
-        <div className="relative">
-          <motion.div 
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ type: "spring", stiffness: 200, damping: 20 }}
-            className="w-24 h-24 bg-red-500 text-white rounded-full flex items-center justify-center mx-auto shadow-xl shadow-red-500/20"
-          >
-            <XCircle size={48} />
-          </motion.div>
-          <div className="absolute inset-0 bg-red-500 rounded-full blur-2xl opacity-20 -z-10 animate-pulse" />
+        <div className="flex items-center justify-center gap-3 border-b border-slate-100 pb-5">
+          {settings.logoUrl ? (
+            <img src={settings.logoUrl} alt={`${settings.websiteName} logo`} className="h-11 max-w-36 object-contain" />
+          ) : (
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0870b8] text-white">
+              <ShieldCheck size={22} />
+            </div>
+          )}
+          <div className="text-left">
+            <p className="text-sm font-black uppercase tracking-wide text-slate-900">{settings.websiteName || "SV Tour & Travels"}</p>
+            <p className="text-xs font-semibold text-slate-500">Secure booking status</p>
+          </div>
         </div>
 
-        <div className="space-y-3">
-          <h1 className="text-4xl font-black text-gray-900 leading-tight">Payment <span className="text-red-500">Failed</span></h1>
-          <p className="text-gray-500 font-medium">Something went wrong while processing your payment. Don't worry, no money was deducted.</p>
+        <div className="space-y-4">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-amber-50 text-amber-600 mx-auto">
+            <XCircle size={34} />
+          </div>
+          <h1 className="text-3xl font-black text-slate-900 leading-tight">Payment not confirmed</h1>
+          <p className="text-sm leading-6 text-slate-600">
+            We could not confirm this payment. If your bank shows a debit, please wait while the status updates or contact our team before trying again.
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
           <Link 
-            href="/payment-options"
-            className="flex items-center justify-center space-x-2 bg-gray-900 text-white py-4 rounded-2xl font-black hover:bg-gray-800 transition-all shadow-lg"
+            href={retryHref}
+            className="flex items-center justify-center gap-2 bg-[#0870b8] text-white py-3.5 rounded-xl text-sm font-black hover:bg-blue-700 transition-colors"
           >
             <RefreshCw size={18} />
-            <span>Try Again</span>
+            <span>Try payment again</span>
           </Link>
           <a 
             href={`https://wa.me/918668076871`}
             target="_blank"
-            className="flex items-center justify-center space-x-2 bg-green-500 text-white py-4 rounded-2xl font-black hover:bg-green-600 transition-all shadow-lg"
+            rel="noreferrer"
+            className="flex items-center justify-center gap-2 border border-slate-200 bg-white text-slate-800 py-3.5 rounded-xl text-sm font-black hover:bg-slate-50 transition-colors"
           >
             <MessageCircle size={18} />
-            <span>Contact Support</span>
+            <span>Contact our team</span>
           </a>
         </div>
 
         <Link 
           href="/"
-          className="inline-flex items-center space-x-2 text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-primary transition-colors"
+          className="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-[#0870b8] transition-colors"
         >
           <ArrowLeft size={14} />
-          <span>Back to Home</span>
+          <span>Back to home</span>
         </Link>
       </motion.div>
     </main>

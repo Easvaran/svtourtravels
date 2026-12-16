@@ -1,15 +1,24 @@
 import { NextResponse } from "next/server";
+import { computeDrivingRoute, GoogleRoutesError } from "@/lib/google-routes";
 
-interface RouteLocation {
-  lat: number;
-  lng: number;
-}
+export const runtime = "nodejs";
+
+type RouteLocation =
+  | { lat: number; lng: number }
+  | { placeId: string }
+  | { address: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
 const isRouteLocation = (value: unknown): value is RouteLocation => {
   if (!isRecord(value)) return false;
+  if (typeof value.placeId === "string") {
+    return value.placeId.length > 0 && value.placeId.length <= 200;
+  }
+  if (typeof value.address === "string") {
+    return value.address.trim().length >= 3 && value.address.length <= 200;
+  }
   return (
     typeof value.lat === "number" &&
     Number.isFinite(value.lat) &&
@@ -20,6 +29,12 @@ const isRouteLocation = (value: unknown): value is RouteLocation => {
     value.lng >= -180 &&
     value.lng <= 180
   );
+};
+
+const toWaypoint = (location: RouteLocation) => {
+  if ("placeId" in location) return { placeId: location.placeId };
+  if ("address" in location) return { address: location.address.trim() };
+  return { latLng: { latitude: location.lat, longitude: location.lng } };
 };
 
 export async function POST(request: Request) {
@@ -48,62 +63,34 @@ export async function POST(request: Request) {
     !isRecord(body) ||
     !isRouteLocation(body.origin) ||
     !isRouteLocation(body.destination) ||
-    (body.origin.lat === body.destination.lat && body.origin.lng === body.destination.lng)
+    JSON.stringify(body.origin) === JSON.stringify(body.destination)
   ) {
     return NextResponse.json({ error: "Select two valid, different locations." }, { status: 400 });
   }
 
-  const serverKey = process.env.GOOGLE_MAPS_SERVER_API_KEY;
-  if (!serverKey) {
-    return NextResponse.json({ error: "Route calculation is not configured." }, { status: 503 });
-  }
-
   try {
-    const response = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": serverKey,
-        "X-Goog-FieldMask": "routes.distanceMeters,routes.duration",
-      },
-      body: JSON.stringify({
-        origin: {
-          location: { latLng: { latitude: body.origin.lat, longitude: body.origin.lng } },
-        },
-        destination: {
-          location: { latLng: { latitude: body.destination.lat, longitude: body.destination.lng } },
-        },
-        travelMode: "DRIVE",
-        units: "METRIC",
-        languageCode: "en-IN",
-      }),
-      cache: "no-store",
-    });
-
-    if (!response.ok) {
-      console.error("Google Routes request failed with status", response.status);
-      return NextResponse.json({ error: "Google could not calculate a driving route for these locations." }, { status: 502 });
-    }
-
-    const data: {
-      routes?: Array<{ distanceMeters?: number; duration?: string }>;
-    } = await response.json();
-    const route = data.routes?.[0];
-    const distanceMeters = route?.distanceMeters;
-    const durationSeconds = route?.duration ? Number.parseFloat(route.duration.replace(/s$/, "")) : Number.NaN;
-
-    if (
-      typeof distanceMeters !== "number" ||
-      !Number.isFinite(distanceMeters) ||
-      distanceMeters <= 0 ||
-      !Number.isFinite(durationSeconds) ||
-      durationSeconds < 0
-    ) {
-      return NextResponse.json({ error: "Google did not return a valid driving route." }, { status: 422 });
-    }
-
-    return NextResponse.json({ distanceMeters, durationSeconds });
+    const route = await computeDrivingRoute(
+      toWaypoint(body.origin),
+      toWaypoint(body.destination)
+    );
+    return NextResponse.json(route);
   } catch (error) {
+    if (error instanceof GoogleRoutesError) {
+      if (error.message === "Route calculation is not configured.") {
+        return NextResponse.json({ error: error.message }, { status: 503 });
+      }
+      const message = error.accessDenied
+        ? "Google Routes access was denied. Check that Routes API and billing are enabled and the server key allows routes.googleapis.com."
+        : error.message;
+      console.error("Google Routes request failed.", {
+        httpStatus: error.httpStatus,
+        providerStatus: error.providerStatus,
+      });
+      return NextResponse.json(
+        { error: message, upstreamStatus: error.httpStatus, providerStatus: error.providerStatus },
+        { status: error.httpStatus === 422 ? 422 : 502 }
+      );
+    }
     console.error("Google Routes request could not be completed.", error);
     return NextResponse.json({ error: "Route calculation is temporarily unavailable." }, { status: 502 });
   }

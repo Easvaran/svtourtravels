@@ -5,9 +5,10 @@
   "scripts": {
     "dev": "node node_modules/next/dist/bin/next dev",
     "build": "node node_modules/next/dist/bin/next build",
-    "postbuild": "next-sitemap",
+    "postbuild": "node node_modules/next-sitemap/bin/next-sitemap.mjs",
     "start": "node node_modules/next/dist/bin/next start",
-    "lint": "next lint"
+    "lint": "node node_modules/next/dist/bin/next lint",
+    "test": "node --test tests/*.test.cjs"
   },
   "dependencies": {
     "@prisma/client": "^7.8.0",

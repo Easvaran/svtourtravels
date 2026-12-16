@@ -27,6 +27,7 @@ const sidebarLinks = [
   { name: "Manage Vehicles", href: "/admin/vehicles", icon: Car },
   { name: "Manage Services", href: "/admin/services", icon: Settings },
   { name: "Manage Payments", href: "/admin/payments", icon: IndianRupee },
+  { name: "Taxi Bookings", href: "/admin/bookings", icon: Car },
   { name: "Manage Reviews", href: "/admin/reviews", icon: Star },
   { name: "Enquiries", href: "/admin/enquiries", icon: MessageSquare },
   { name: "Settings", href: "/admin/settings", icon: Settings },

@@ -8,17 +8,22 @@ export async function GET() {
   try {
     await connectDB();
     const tourCount = await Tour.countDocuments();
-    const enquiryCount = await Enquiry.countDocuments();
+    const enquiryFilter = { recordType: { $ne: "taxi_booking" } };
+    const enquiryCount = await Enquiry.countDocuments(enquiryFilter);
     
     // Get recent enquiries that are not hidden
-    const recentEnquiries = await Enquiry.find({ hiddenFromDashboard: { $ne: true } }).sort({ createdAt: -1 }).limit(5);
+    const visibleEnquiries = {
+      ...enquiryFilter,
+      hiddenFromDashboard: { $ne: true },
+    };
+    const recentEnquiries = await Enquiry.find(visibleEnquiries).sort({ createdAt: -1 }).limit(5);
     
     // Get stats for last 7 days
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
     const recentEnquiryCount = await Enquiry.countDocuments({ 
       createdAt: { $gte: sevenDaysAgo },
-      hiddenFromDashboard: { $ne: true }
+      ...visibleEnquiries
     });
 
     return NextResponse.json({

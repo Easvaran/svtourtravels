@@ -26,10 +26,15 @@ export async function PUT(
     const body = await req.json();
     await connectDB();
 
-    const payment = await Payment.findByIdAndUpdate(params.id, body, { new: true });
-    if (!payment) {
+    const existing = await Payment.findById(params.id);
+    if (!existing) {
       return NextResponse.json({ error: "Payment not found" }, { status: 404 });
     }
+    if (existing.bookingReference) {
+      return NextResponse.json({ error: "Verified taxi payment records cannot be edited manually." }, { status: 409 });
+    }
+
+    const payment = await Payment.findByIdAndUpdate(params.id, body, { new: true });
     return NextResponse.json({ success: true, payment });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -42,10 +47,14 @@ export async function DELETE(
 ) {
   try {
     await connectDB();
-    const payment = await Payment.findByIdAndDelete(params.id);
-    if (!payment) {
+    const existing = await Payment.findById(params.id);
+    if (!existing) {
       return NextResponse.json({ error: "Payment not found" }, { status: 404 });
     }
+    if (existing.bookingReference) {
+      return NextResponse.json({ error: "Verified taxi payment records cannot be deleted." }, { status: 409 });
+    }
+    const payment = await Payment.findByIdAndDelete(params.id);
     return NextResponse.json({ success: true, message: "Payment deleted successfully" });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });

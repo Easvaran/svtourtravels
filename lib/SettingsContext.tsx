@@ -17,8 +17,6 @@ interface Settings {
     twitter: string;
     youtube: string;
   };
-  adminUsername?: string;
-  adminEmail?: string;
   tariffNote?: string;
 }
 
@@ -43,8 +41,6 @@ const defaultSettings: Settings = {
     twitter: "",
     youtube: "",
   },
-  adminUsername: "admin",
-  adminEmail: "admin@svtourtravels.com",
   tariffNote: "",
 };
 
@@ -62,7 +58,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const fetchSettings = async () => {
     try {
-      const res = await fetch("/api/admin/settings");
+      const res = await fetch("/api/settings");
       
       const text = await res.text();
       if (!text || text.trim() === "") {
@@ -80,12 +76,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       
       if (res.ok && data.success) {
         const settingsData = data.data || data;
-        console.log("Settings loaded from API:", {
-          logoUrl: settingsData.logoUrl,
-          faviconUrl: settingsData.faviconUrl,
-          hasLogo: !!settingsData.logoUrl,
-          hasFavicon: !!settingsData.faviconUrl
-        });
         // Merge with defaultSettings to ensure all properties exist
         setSettings({
           ...defaultSettings,
@@ -98,8 +88,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         // Update favicon dynamically
         if (settingsData.faviconUrl) {
-          console.log("Updating favicon to:", settingsData.faviconUrl);
-          
           // Helper to update or create link tags
           const updateOrCreateLink = (rel: string, href: string) => {
             const existingLinks = document.querySelectorAll(`link[rel~='${rel}']`);

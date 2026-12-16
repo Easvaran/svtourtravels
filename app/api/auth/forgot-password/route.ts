@@ -52,9 +52,11 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ message: "OTP sent successfully", success: true });
   } catch (error: any) {
-    console.error("Forgot password error:", error);
+    console.error("Forgot password email could not be sent.", {
+      name: error instanceof Error ? error.name : "UnknownError",
+    });
     return NextResponse.json(
-      { message: "Failed to send OTP", success: false, error: error.message },
+      { message: "Failed to send OTP", success: false },
       { status: 500 }
     );
   }

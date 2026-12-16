@@ -4,9 +4,16 @@ import Settings from "@/models/Settings";
 
 export const runtime = "nodejs";
 
+const toSafeAdminSettings = (settings: { toObject: () => Record<string, unknown> }) => {
+  const data = settings.toObject();
+  delete data.adminPassword;
+  delete data.adminPasswordHash;
+  delete data.resetOtp;
+  delete data.resetOtpExpires;
+  return data;
+};
+
 export async function GET() {
-  console.log("========== GET /api/admin/settings ==========");
-  
   try {
     await connectDB();
     let settings = await Settings.findOne();
@@ -15,12 +22,11 @@ export async function GET() {
       settings = await Settings.create({});
     }
     
-    console.log("Settings fetched from database");
     return NextResponse.json(
       {
         success: true,
         message: "Settings fetched successfully",
-        data: settings.toObject()
+        data: toSafeAdminSettings(settings)
       },
       {
         status: 200,
@@ -43,14 +49,10 @@ export async function GET() {
 }
 
 async function handleUpdate(request: Request) {
-  console.log("========== UPDATE /api/admin/settings ==========");
-  
   try {
     await connectDB();
-    console.log("Request received");
     
     const body = await request.json();
-    console.log("Request body:", body);
     
     const updatedSettings = await Settings.findOneAndUpdate(
       {},
@@ -58,13 +60,11 @@ async function handleUpdate(request: Request) {
       { new: true, upsert: true }
     );
     
-    console.log("Settings updated in database");
-    
     return NextResponse.json(
       {
         success: true,
         message: "Settings updated successfully",
-        data: updatedSettings.toObject()
+        data: toSafeAdminSettings(updatedSettings)
       },
       {
         status: 200,

@@ -1,178 +1,326 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { CreditCard, ArrowRight, ShieldCheck, Loader2 } from "lucide-react";
+import { ArrowRight, Building2, CreditCard, Loader2, QrCode, ShieldCheck, Smartphone, Wallet } from "lucide-react";
 import toast from "react-hot-toast";
 import Script from "next/script";
+import { useSettings } from "@/lib/SettingsContext";
 
-interface PaymentButtonProps {
-  booking: any;
+export interface TaxiBookingDraft {
+  name: string;
+  phone: string;
+  whatsappNumber: string;
+  whatsappConsent: boolean;
+  email: string;
+  pickupCity: string;
+  dropCity: string;
+  pickupPlaceId: string | null;
+  pickupLatitude: number | null;
+  pickupLongitude: number | null;
+  dropPlaceId: string | null;
+  dropLatitude: number | null;
+  dropLongitude: number | null;
+  date: string;
+  time: string;
+  tripType: "one-way" | "round-trip";
+  returnDate: string;
+  passengerCount: number;
+  vehicleId: string;
+  instructions: string;
 }
 
-export default function PaymentButton({ booking }: PaymentButtonProps) {
+interface PaymentButtonProps {
+  booking: TaxiBookingDraft;
+  paymentType?: "advance" | "full";
+  paymentPageFlow?: boolean;
+  termsAccepted?: boolean;
+  onBookingCreated?: () => void;
+}
+
+interface BookingSession {
+  bookingReference: string;
+  accessToken: string;
+}
+
+interface OrderResponse {
+  id: string;
+  amount: number;
+  currency: string;
+  key: string;
+  payableAmount: number;
+}
+
+interface RazorpayCheckoutResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayOptions {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  image?: string;
+  order_id: string;
+  prefill: { name: string; email: string; contact: string };
+  theme: { color: string };
+  config?: {
+    display: {
+      blocks: Record<string, { name: string; instruments: Array<{ method: "upi" | "card" | "netbanking" | "wallet" }> }>;
+      sequence: string[];
+      preferences: { show_default_blocks: boolean };
+    };
+  };
+  handler: (response: RazorpayCheckoutResponse) => void;
+  modal: { ondismiss: () => void };
+}
+
+interface RazorpayInstance {
+  open: () => void;
+  on: (event: "payment.failed", callback: (response: { error?: { description?: string } }) => void) => void;
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: RazorpayOptions) => RazorpayInstance;
+  }
+}
+
+export default function PaymentButton({
+  booking,
+  paymentType = "advance",
+  paymentPageFlow = false,
+  termsAccepted = true,
+  onBookingCreated = () => {},
+}: PaymentButtonProps) {
   const [loading, setLoading] = useState(false);
+  const [scriptReady, setScriptReady] = useState(false);
+  const [serverBooking, setServerBooking] = useState<BookingSession | null>(null);
+  const requestId = useRef("");
+  const accessToken = useRef("");
+  const idempotencyKey = useRef("");
+  const [selectedMethod, setSelectedMethod] = useState<"upi" | "card" | "netbanking" | "wallet">("upi");
   const router = useRouter();
+  const { settings } = useSettings();
 
   const handlePayment = async () => {
+    if (!booking.vehicleId || !booking.pickupCity || !booking.dropCity || !booking.date) {
+      toast.error("Online checkout is currently available for taxi bookings only.");
+      return;
+    }
+    if (!termsAccepted) {
+      toast.error("Please accept the booking terms and cancellation policy.");
+      return;
+    }
+    if (!paymentPageFlow && (!scriptReady || !window.Razorpay)) {
+      toast.error("Secure checkout is still loading. Please try again.");
+      return;
+    }
+
     setLoading(true);
     try {
-      const payableNow = booking.paymentType === "full" 
-        ? booking.totalAmount 
-        : Math.round(booking.totalAmount * 0.1);
+      let activeBooking = serverBooking;
+      if (!activeBooking) {
+        requestId.current ||= crypto.randomUUID();
+        if (!accessToken.current) {
+          const bytes = crypto.getRandomValues(new Uint8Array(32));
+          accessToken.current = btoa(bytes.reduce((value, byte) => value + String.fromCharCode(byte), ""))
+            .replace(/\+/g, "-")
+            .replace(/\//g, "_")
+            .replace(/=+$/, "");
+        }
+        const bookingResponse = await fetch("/api/bookings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...booking,
+            paymentType,
+            clientRequestId: requestId.current,
+            accessToken: accessToken.current,
+          }),
+        });
+        const bookingData = await bookingResponse.json();
+        if (!bookingResponse.ok) throw new Error(bookingData.error || "Could not create the booking.");
+        activeBooking = {
+          bookingReference: bookingData.bookingReference,
+          accessToken: bookingData.accessToken,
+        };
+        setServerBooking(activeBooking);
+        onBookingCreated();
+      }
 
-      const orderRes = await fetch("/api/razorpay/order", {
+      sessionStorage.setItem(`sv-booking-access:${activeBooking.bookingReference}`, activeBooking.accessToken);
+      if (paymentPageFlow) {
+        router.push(`/payment?reference=${encodeURIComponent(activeBooking.bookingReference)}`);
+        return;
+      }
+
+      idempotencyKey.current ||= crypto.randomUUID();
+      const orderResponse = await fetch("/api/razorpay/order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: payableNow }),
+        body: JSON.stringify({
+          bookingReference: activeBooking.bookingReference,
+          accessToken: activeBooking.accessToken,
+          idempotencyKey: idempotencyKey.current,
+        }),
       });
-      const orderData = await orderRes.json();
+      const orderData = await orderResponse.json() as Partial<OrderResponse> & { error?: string };
+      if (!orderResponse.ok || !orderData.id || !orderData.amount || !orderData.key || !orderData.currency) {
+        throw new Error(orderData.error || "Could not create a secure payment order.");
+      }
 
-      if (!orderData.id) throw new Error("Failed to create Razorpay order");
+      const RazorpayCheckout = window.Razorpay;
+      if (!RazorpayCheckout || !scriptReady) {
+        throw new Error("Secure checkout is still loading. Please try again.");
+      }
 
-      const options = {
-        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
+      const razorpay = new RazorpayCheckout({
+        key: orderData.key,
         amount: orderData.amount,
         currency: orderData.currency,
-        name: "SV Tour & Travels",
-        description: `Booking for ${booking.destination}`,
+        name: "SV TOUR & TRAVELS",
+        description: `Taxi booking ${activeBooking.bookingReference}`,
+        ...(settings.logoUrl?.trim() ? { image: settings.logoUrl.trim() } : {}),
         order_id: orderData.id,
-        handler: async function (response: any) {
-          const verifyRes = await fetch("/api/razorpay/verify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            }),
-          });
-          const verifyData = await verifyRes.json();
-
-          if (verifyData.success) {
-            // Save final booking to database
-            const finalData = {
-              ...booking,
-              razorpayOrderId: response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              paymentStatus: booking.paymentType === "full" ? "fully_paid" : "partially_paid",
-            };
-
-            const res = await fetch("/api/enquiry", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(finalData),
-            });
-
-            // ALSO save to new Payments collection for Admin CRUD
-            await fetch("/api/payments", {
+        prefill: { name: booking.name, email: booking.email, contact: booking.phone },
+        theme: { color: "#0870b8" },
+        handler: async (response) => {
+          try {
+            const verificationResponse = await fetch("/api/razorpay/verify", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                customerName: booking.name,
-                phone: booking.phone,
-                tourName: booking.destination,
-                vehicleName: booking.vehicleName,
-                travelDate: booking.travelDate,
-                paymentType: booking.paymentType,
-                totalAmount: booking.totalAmount,
-                paidAmount: payableNow,
-                remainingAmount: booking.totalAmount - payableNow,
-                paymentStatus: "success",
-                razorpayOrderId: response.razorpay_order_id,
-                razorpayPaymentId: response.razorpay_payment_id
+                bookingReference: activeBooking.bookingReference,
+                accessToken: activeBooking.accessToken,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
               }),
             });
-
-            if (res.ok) {
-              toast.success("Payment & Booking Successful ✅");
-              sessionStorage.removeItem("temp_booking");
-              router.push(`/payment-success?id=${response.razorpay_payment_id}`);
-            } else {
-              throw new Error("Failed to save booking details");
+            const verification = await verificationResponse.json();
+            if (!verificationResponse.ok || verification.success !== true) {
+              throw new Error(verification.error || "Payment has not been verified yet.");
             }
-          } else {
-            router.push("/payment-failed");
-          }
-        },
-        prefill: {
-          name: booking.name,
-          contact: booking.phone,
-        },
-        theme: { color: "#0870b8" },
-        modal: {
-          ondismiss: function() {
+            toast.success("Payment verified. Your booking is being confirmed.");
+            router.push(`/payment-success?reference=${encodeURIComponent(activeBooking.bookingReference)}`);
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Payment verification is pending.");
+            router.push(`/payment-success?reference=${encodeURIComponent(activeBooking.bookingReference)}`);
+          } finally {
             setLoading(false);
           }
-        }
-      };
-
-      const rzp = new (window as any).Razorpay(options);
-      rzp.on('payment.failed', function (response: any) {
-        toast.error(response.error.description);
-        router.push("/payment-failed");
+        },
+        modal: {
+          ondismiss: () => setLoading(false),
+        },
       });
-      rzp.open();
-    } catch (error: any) {
-      toast.error(error.message || "Payment initialization failed");
+      razorpay.on("payment.failed", (response) => {
+        toast.error(response.error?.description || "Payment was not completed. You can try again.");
+        idempotencyKey.current = "";
+        setLoading(false);
+      });
+      razorpay.open();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Payment initialization failed.");
+      idempotencyKey.current = "";
       setLoading(false);
     }
   };
 
   return (
     <div className="space-y-6">
-      <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />
-      
-      <div className="bg-white rounded-[2.5rem] p-8 border border-gray-100 shadow-xl shadow-gray-100/50 space-y-8">
-        <div>
-          <div className="flex items-center space-x-2 text-primary font-black tracking-[0.2em] uppercase text-[10px] mb-2">
-            <CreditCard size={14} />
-            <span>Secure Payment</span>
-          </div>
-          <h2 className="text-3xl font-black text-gray-900 leading-tight">Pay & <span className="text-primary">Confirm</span></h2>
-          <p className="text-gray-500 font-medium mt-2 text-sm leading-relaxed">
-            Complete your payment securely via Razorpay. We support UPI, Cards, Net Banking, and Wallets.
-          </p>
-        </div>
-
-        <div className="space-y-4">
-          <div className="flex items-center space-x-4 p-4 bg-gray-50 rounded-2xl border border-gray-100">
-            <img src="https://razorpay.com/assets/razorpay-glyph.svg" alt="Razorpay" className="w-8 h-8" />
-            <div>
-              <p className="text-xs font-black text-gray-900">Razorpay Secure Checkout</p>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">PCI-DSS Compliant</p>
-            </div>
-          </div>
-        </div>
-
+      {paymentPageFlow ? (
         <button
-          disabled={loading}
+          type="button"
+          disabled={loading || !termsAccepted}
           onClick={handlePayment}
-          className="w-full bg-gradient-to-r from-primary to-blue-700 text-white py-5 rounded-2xl font-black flex items-center justify-center space-x-3 shadow-xl shadow-primary/20 hover:-translate-y-1 active:scale-[0.98] transition-all disabled:opacity-70"
+          className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-[#0870b8] py-3.5 text-sm font-black text-white shadow-lg shadow-blue-900/10 transition-all hover:bg-blue-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? (
-            <Loader2 size={24} className="animate-spin" />
+            <Loader2 size={18} className="animate-spin" />
           ) : (
             <>
-              <span>Complete Payment Now</span>
-              <ArrowRight size={20} />
+              <ShieldCheck size={16} />
+              <span>Continue to payment</span>
+              <ArrowRight size={16} />
             </>
           )}
         </button>
+      ) : (
+        <>
+          <Script
+            src="https://checkout.razorpay.com/v1/checkout.js"
+            strategy="lazyOnload"
+            onReady={() => setScriptReady(true)}
+          />
+          <div className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+              <div className="flex items-center gap-2 text-[#0870b8] text-[11px] font-black uppercase tracking-wider">
+                <ShieldCheck size={15} />
+                <span>SV TOUR &amp; TRAVELS · Secure Payment</span>
+              </div>
+              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                {paymentType === "advance" ? "10% Advance" : "Full Payment"}
+              </span>
+            </div>
 
-        <div className="flex flex-col items-center space-y-4 pt-4 border-t border-gray-50">
-          <div className="flex items-center space-x-4 grayscale opacity-40">
-            <img src="https://upload.wikimedia.org/wikipedia/commons/e/e1/UPI-Logo-vector.svg" alt="UPI" className="h-4" />
-            <img src="https://upload.wikimedia.org/wikipedia/commons/5/5e/Visa_Inc._logo.svg" alt="Visa" className="h-3" />
-            <img src="https://upload.wikimedia.org/wikipedia/commons/2/2a/Mastercard-logo.svg" alt="Mastercard" className="h-6" />
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Select Payment Method</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[
+                  { id: "upi", label: "UPI / QR", icon: QrCode },
+                  { id: "card", label: "Cards", icon: CreditCard },
+                  { id: "netbanking", label: "Net Banking", icon: Building2 },
+                  { id: "wallet", label: "Wallets", icon: Wallet },
+                ].map((method) => {
+                  const active = selectedMethod === method.id;
+                  return (
+                    <button
+                      key={method.id}
+                      type="button"
+                      onClick={() => setSelectedMethod(method.id as "upi" | "card" | "netbanking" | "wallet")}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-all ${
+                        active
+                          ? "border-[#0870b8] bg-[#0870b8]/5 text-[#0870b8] ring-1 ring-[#0870b8]/20"
+                          : "border-gray-200 bg-gray-50/50 text-gray-600 hover:border-gray-300"
+                      }`}
+                    >
+                      <method.icon size={14} />
+                      <span>{method.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={loading || !termsAccepted}
+              onClick={handlePayment}
+              className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#0870b8] to-blue-700 py-3 text-sm font-black text-white shadow-lg shadow-blue-900/10 transition-all hover:-translate-y-0.5 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {loading ? (
+                <Loader2 size={18} className="animate-spin" />
+              ) : (
+                <>
+                  <Smartphone size={16} />
+                  <span>Proceed to Secure Pay</span>
+                  <ArrowRight size={16} />
+                </>
+              )}
+            </button>
+
+            <p className="flex items-center justify-center gap-1.5 border-t border-gray-100 pt-2.5 text-[10px] font-semibold text-gray-400">
+              <ShieldCheck size={13} className="text-emerald-500" />
+              <span>256-bit SSL encrypted · Processed securely via Razorpay</span>
+            </p>
           </div>
-          <p className="text-[10px] font-bold text-gray-400 uppercase tracking-[0.2em] flex items-center space-x-2">
-            <ShieldCheck size={12} className="text-green-500" />
-            <span>100% Secure SSL Encrypted Payment</span>
-          </p>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }

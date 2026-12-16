@@ -9,6 +9,11 @@ export default function LayoutContent({ children }: { children: React.ReactNode 
   const pathname = usePathname();
   const isAdmin = pathname?.startsWith("/admin");
   const isAuth = pathname?.startsWith("/admin/login") || pathname?.startsWith("/login") || pathname?.startsWith("/forgot-password");
+  const isPaymentPage = pathname === "/payment";
+
+  if (isPaymentPage) {
+    return <>{children}</>;
+  }
 
   if (isAdmin || isAuth) {
     return <main>{children}</main>;

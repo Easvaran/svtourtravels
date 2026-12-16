@@ -1,4 +1,4 @@
-import mongoose, { Schema, model, models } from "mongoose";
+import mongoose, { Schema, model } from "mongoose";
 
 const PaymentSchema = new Schema(
   {
@@ -20,12 +20,39 @@ const PaymentSchema = new Schema(
       enum: ["success", "failed", "pending"],
       default: "pending"
     },
+    bookingId: { type: Schema.Types.ObjectId, ref: "Enquiry" },
+    bookingReference: { type: String, default: "" },
+    idempotencyKey: { type: String },
+    amountPaise: { type: Number },
+    currency: { type: String, default: "INR" },
+    webhookEventIds: { type: [String], default: [] },
+    capturedAt: { type: Date },
+    failureReason: { type: String, default: "" },
     razorpayOrderId: { type: String },
     razorpayPaymentId: { type: String },
+    signatureVerifiedAt: { type: Date },
   },
   { timestamps: true }
 );
 
-const Payment = models.Payment || model("Payment", PaymentSchema);
+PaymentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
+PaymentSchema.index({ razorpayOrderId: 1 }, { unique: true, sparse: true });
+PaymentSchema.index({ razorpayPaymentId: 1 }, { unique: true, sparse: true });
+PaymentSchema.index(
+  { bookingReference: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      bookingReference: { $type: "string", $gt: "" },
+      paymentStatus: "pending",
+    },
+  }
+);
+
+if (mongoose.models && mongoose.models.Payment) {
+  delete mongoose.models.Payment;
+}
+
+const Payment = model("Payment", PaymentSchema);
 
 export default Payment;

@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
 
 import SafeImage from "./SafeImage";
+import PaymentSection from "@/components/booking/PaymentSection";
+import PaymentButton, { type TaxiBookingDraft } from "@/components/payment/PaymentButton";
 
 interface GooglePlace {
   id?: string;
@@ -35,6 +37,11 @@ interface GooglePlacesLibrary {
   AutocompleteSessionToken: new () => object;
 }
 
+interface GoogleMapsNamespace {
+  importLibrary?: (name: "places") => Promise<GooglePlacesLibrary>;
+  places?: GooglePlacesLibrary;
+}
+
 interface SelectedLocation {
   placeId: string | null;
   label: string;
@@ -53,10 +60,9 @@ let placesLibraryPromise: Promise<GooglePlacesLibrary> | null = null;
 declare global {
   interface Window {
     google?: {
-      maps: {
-        importLibrary(name: "places"): Promise<GooglePlacesLibrary>;
-      };
+      maps: GoogleMapsNamespace;
     };
+    __svTourMapsApiLoaded?: () => void;
   }
 }
 
@@ -67,8 +73,20 @@ const loadPlacesLibrary = async (): Promise<GooglePlacesLibrary> => {
 
   if (!placesLibraryPromise) {
     placesLibraryPromise = new Promise<void>((resolve, reject) => {
-      if (window.google?.maps) {
+      const maps = window.google?.maps;
+      if (typeof maps?.importLibrary === "function" || maps?.places?.AutocompleteSuggestion) {
         resolve();
+        return;
+      }
+
+      if (maps) {
+        reject(new Error("Google Maps loaded without Places Autocomplete. Check the browser key, Maps JavaScript API, Places API (New), billing, and referrer restrictions."));
+        return;
+      }
+
+      const existingScript = document.querySelector<HTMLScriptElement>("script[data-google-maps-places='true']");
+      if (existingScript) {
+        reject(new Error("Google Maps is already loading but has not initialized. Reload the page and check the browser key and API restrictions."));
         return;
       }
 
@@ -76,20 +94,36 @@ const loadPlacesLibrary = async (): Promise<GooglePlacesLibrary> => {
       const params = new URLSearchParams({
         key: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY!,
         libraries: "places",
+        loading: "async",
+        callback: "__svTourMapsApiLoaded",
         v: "weekly",
       });
       script.src = `https://maps.googleapis.com/maps/api/js?${params.toString()}`;
       script.async = true;
       script.defer = true;
       script.dataset.googleMapsPlaces = "true";
-      script.addEventListener("load", () => resolve(), { once: true });
-      script.addEventListener("error", () => reject(new Error("Google Places could not be loaded.")), { once: true });
+      window.__svTourMapsApiLoaded = () => {
+        delete window.__svTourMapsApiLoaded;
+        resolve();
+      };
+      script.addEventListener(
+        "error",
+        () => {
+          delete window.__svTourMapsApiLoaded;
+          reject(new Error("Google Maps could not be loaded. Check the browser key, Maps JavaScript API, billing, and referrer restrictions."));
+        },
+        { once: true }
+      );
       document.head.appendChild(script);
     }).then(async () => {
-      if (!window.google?.maps) {
-        throw new Error("Google Places could not be initialized.");
+      const maps = window.google?.maps;
+      if (typeof maps?.importLibrary === "function") {
+        return maps.importLibrary("places");
       }
-      return window.google.maps.importLibrary("places");
+      if (maps?.places?.AutocompleteSuggestion) {
+        return maps.places;
+      }
+      throw new Error("Google Maps loaded without Places Autocomplete. Check the browser key, Maps JavaScript API, Places API (New), billing, and referrer restrictions.");
     }).catch((error: unknown) => {
       placesLibraryPromise = null;
       throw error;
@@ -109,6 +143,11 @@ const formatDuration = (durationSeconds: number) => {
   return hours ? `${hours} hr ${minutes} min` : `${minutes} min`;
 };
 
+const normalizeConfiguredAmount = (value: unknown) => {
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? amount : 0;
+};
+
 const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
   const [tripType, setTripType] = useState<"one-way" | "round-trip">("one-way");
   const [loading, setLoading] = useState(false);
@@ -125,6 +164,9 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
   });
   const [step, setStep] = useState<1 | 2 | 3>(1); // 1: Details & Vehicle, 2: Summary, 3: Success
   const [bookingId, setBookingId] = useState("");
+  const [paymentType, setPaymentType] = useState<"enquiry" | "advance" | "full">("advance");
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [checkoutStarted, setCheckoutStarted] = useState(false);
 
   const resetForm = () => {
     setFormData({
@@ -149,6 +191,9 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
     setRouteError("");
     setErrors({});
     setStep(1);
+    setPaymentType("advance");
+    setTermsAccepted(false);
+    setCheckoutStarted(false);
     setIsSubmitted(false);
     // Generate a new booking ID for the next booking
     setBookingId("BDTO" + Math.floor(1000 + Math.random() * 9000));
@@ -177,13 +222,14 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
   const [routeRetry, setRouteRetry] = useState(0);
   const autocompleteRequestId = useRef(0);
   const routeRequestId = useRef(0);
+  const inFlightRouteRequests = useRef(new Map<string, Promise<{ distanceMeters: number; durationSeconds: number }>>());
   const placeSelectionRequestId = useRef({ pickup: 0, drop: 0 });
   const geolocationRequestId = useRef(0);
   const sessionTokens = useRef<{ pickup: object | null; drop: object | null }>({ pickup: null, drop: null });
   const selectedPlace = activeLocation === "pickup" ? pickupPlace : dropPlace;
   const activeLocationText = activeLocation === "pickup" ? formData.pickupCity : formData.dropCity;
-  const currentPairKey = pickupPlace && dropPlace
-    ? `${getLocationKey(pickupPlace)}>${getLocationKey(dropPlace)}`
+  const currentPairKey = formData.pickupCity.trim() && formData.dropCity.trim()
+    ? `${pickupPlace ? getLocationKey(pickupPlace) : `address:${formData.pickupCity.trim()}`}>${dropPlace ? getLocationKey(dropPlace) : `address:${formData.dropCity.trim()}`}`
     : "";
   const hasCurrentRoute = Boolean(
     routeStatus === "success" &&
@@ -196,8 +242,8 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
     ? Math.max(130, Math.ceil(routeResult.distanceMeters / 1000))
     : 0;
   const selectedVehicle = vehicles.find((vehicle) => vehicle._id === formData.vehicleId);
-  const ratePerKm = Number(selectedVehicle?.oneWayPrice) || 0;
-  const oneTimeAllowance = Number(selectedVehicle?.oneWayBeta) || 0;
+  const ratePerKm = normalizeConfiguredAmount(selectedVehicle?.oneWayPrice);
+  const oneTimeAllowance = normalizeConfiguredAmount(selectedVehicle?.oneWayBeta);
   const distanceCharge = Math.round(distance * ratePerKm);
   const totalFare = distanceCharge + oneTimeAllowance;
 
@@ -253,7 +299,10 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       } catch (error) {
         if (requestId === autocompleteRequestId.current) {
           setSuggestions([]);
-          setMapsError(error instanceof Error ? error.message : "Unable to search Indian locations.");
+          const message = error instanceof Error ? error.message : "";
+          setMapsError(/PERMISSION_DENIED|REQUEST_DENIED|403|caller does not have permission/i.test(message)
+            ? "Google Places access was denied. You can still enter pickup and destination addresses manually. Check Places API (New), billing, and browser key restrictions."
+            : message || "Google Places is unavailable. You can still enter pickup and destination addresses manually.");
         }
       } finally {
         if (requestId === autocompleteRequestId.current) setSuggestionsLoading(false);
@@ -268,7 +317,21 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
 
   useEffect(() => {
     const requestId = ++routeRequestId.current;
-    if (!pickupPlace || !dropPlace) {
+    const pickupValue = pickupPlace?.placeId
+      ? { placeId: pickupPlace.placeId }
+      : pickupPlace
+        ? { lat: pickupPlace.lat, lng: pickupPlace.lng }
+        : formData.pickupCity.trim().length >= 3
+          ? { address: formData.pickupCity.trim() }
+          : null;
+    const dropValue = dropPlace?.placeId
+      ? { placeId: dropPlace.placeId }
+      : dropPlace
+        ? { lat: dropPlace.lat, lng: dropPlace.lng }
+        : formData.dropCity.trim().length >= 3
+          ? { address: formData.dropCity.trim() }
+          : null;
+    if (!pickupValue || !dropValue) {
       setRouteResult(null);
       setRouteStatus("idle");
       setRouteError("");
@@ -276,41 +339,58 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       return;
     }
 
-    const pairKey = `${getLocationKey(pickupPlace)}>${getLocationKey(dropPlace)}`;
-    const controller = new AbortController();
+    const pairKey = currentPairKey;
     setRouteResult(null);
     setRouteError("");
     setRouteStatus("loading");
     setErrors((previous) => ({ ...previous, route: "" }));
 
-    fetch("/api/maps/route", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        origin: { lat: pickupPlace.lat, lng: pickupPlace.lng },
-        destination: { lat: dropPlace.lat, lng: dropPlace.lng },
-      }),
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Unable to calculate this route.");
-        return data as { distanceMeters: number; durationSeconds: number };
+    let request = inFlightRouteRequests.current.get(pairKey);
+    if (!request) {
+      request = fetch("/api/maps/route", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          origin: pickupValue,
+          destination: dropValue,
+        }),
       })
+        .then(async (response) => {
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Unable to calculate this route.");
+          return data as { distanceMeters: number; durationSeconds: number };
+        })
+        .finally(() => {
+          if (inFlightRouteRequests.current.get(pairKey) === request) {
+            inFlightRouteRequests.current.delete(pairKey);
+          }
+        });
+      inFlightRouteRequests.current.set(pairKey, request);
+    }
+
+    request
       .then((result) => {
         if (requestId !== routeRequestId.current) return;
+        if (
+          !Number.isFinite(result.distanceMeters) ||
+          result.distanceMeters <= 0 ||
+          !Number.isFinite(result.durationSeconds) ||
+          result.durationSeconds < 0
+        ) {
+          setRouteError("Google did not return a valid driving route.");
+          setRouteStatus("error");
+          return;
+        }
         setRouteResult({ ...result, pairKey });
         setRouteStatus("success");
         setErrors((previous) => ({ ...previous, route: "" }));
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted || requestId !== routeRequestId.current) return;
+        if (requestId !== routeRequestId.current) return;
         setRouteError(error instanceof Error ? error.message : "Unable to calculate this route.");
         setRouteStatus("error");
       });
-
-    return () => controller.abort();
-  }, [pickupPlace, dropPlace, routeRetry]);
+  }, [pickupPlace, dropPlace, formData.pickupCity, formData.dropCity, currentPairKey, routeRetry]);
 
   useEffect(() => {
     fetch("/api/vehicles")
@@ -339,19 +419,30 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
     return () => window.removeEventListener('popstate', handleUrlChange);
   }, [vehicles]); // Re-run when vehicles are loaded or URL changes
 
+  const normalizePhoneNumber = (phone: string) => {
+    const cleaned = phone.replace(/[\s()-]/g, "");
+    return /^[6-9]\d{9}$/.test(cleaned) ? `+91${cleaned}` : cleaned;
+  };
+
   const validate = () => {
     const newErrors: Record<string, string> = {};
     if (!formData.pickupCity) newErrors.pickupCity = "Pickup location is required";
-    else if (!pickupPlace) newErrors.pickupCity = "Select a pickup location from the suggestions";
+    else if (formData.pickupCity.trim().length < 3) newErrors.pickupCity = "Enter a more specific pickup address";
     if (!formData.dropCity) newErrors.dropCity = "Drop location is required";
-    else if (!dropPlace) newErrors.dropCity = "Select a drop location from the suggestions";
-    if (!formData.name) newErrors.name = "Name is required";
-    if (!formData.phone) newErrors.phone = "Please enter phone number";
+    else if (formData.dropCity.trim().length < 3) newErrors.dropCity = "Enter a more specific destination";
+    if (formData.name.trim().length < 2) newErrors.name = "Name is required";
+    const cleanedPhone = formData.phone.replace(/[\s()-]/g, "");
+    if (!/^(\+[1-9]\d{7,14}|[6-9]\d{9})$/.test(cleanedPhone)) {
+      newErrors.phone = "Enter a valid 10-digit Indian mobile number or include country code, e.g. +919876543210";
+    }
     if (!formData.date) newErrors.date = "Date is required";
     if (!formData.time) newErrors.time = "Time is required";
     if (tripType === "round-trip" && !formData.returnDate) newErrors.returnDate = "Return date is required";
+    if (tripType === "round-trip" && formData.returnDate && formData.returnDate < formData.date) {
+      newErrors.returnDate = "Return date must be on or after the pickup date";
+    }
     if (!formData.vehicleId) newErrors.vehicleId = "Please fill the details above first";
-    if (pickupPlace && dropPlace && !hasCurrentRoute) {
+    if (formData.pickupCity.trim().length >= 3 && formData.dropCity.trim().length >= 3 && !hasCurrentRoute) {
       newErrors.route = routeStatus === "loading"
         ? "Wait for the driving route to finish calculating"
         : routeError || "A successful driving route is required for a quote";
@@ -388,6 +479,10 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
 
   const selectPlace = async (field: "pickup" | "drop", prediction: GooglePlacePrediction) => {
     const requestId = ++placeSelectionRequestId.current[field];
+    if (field === "pickup") {
+      geolocationRequestId.current += 1;
+      setIsLocating(false);
+    }
     try {
       const place = prediction.toPlace();
       await place.fetchFields({ fields: ["id", "formattedAddress", "displayName", "location"] });
@@ -435,6 +530,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
     }
 
     const requestId = ++geolocationRequestId.current;
+    placeSelectionRequestId.current.pickup += 1;
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
@@ -506,6 +602,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       return;
     }
 
+    if (step !== 2 || paymentType !== "enquiry") return;
     if (!hasCurrentRoute || !routeResult) {
       toast.error("A successful driving route is required before confirming the booking.");
       setStep(1);
@@ -514,10 +611,15 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
 
     setLoading(true);
     try {
-      const totalAmount = totalFare;
-
       const submissionData = {
         ...formData,
+        name: formData.name.trim(),
+        phone: normalizePhoneNumber(formData.phone),
+        whatsappNumber: normalizePhoneNumber(formData.phone),
+        whatsappConsent: false,
+        email: "",
+        passengerCount: 1,
+        instructions: "",
         tripType,
         pickupPlaceId: pickupPlace?.placeId,
         pickupLatitude: pickupPlace?.lat,
@@ -526,13 +628,17 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
         dropLatitude: dropPlace?.lat,
         dropLongitude: dropPlace?.lng,
         vehicleName: selectedVehicle?.name || "",
+        vehicleType: selectedVehicle?.type || "",
+        vehiclePrice: ratePerKm,
+        vehicleSeats: selectedVehicle?.seats || 0,
         destination: `Taxi from ${formData.pickupCity} to ${formData.dropCity}`,
         travelDate: formData.date,
-        totalAmount,
+        totalAmount: totalFare,
         distance,
         actualDistanceKm,
         durationSeconds: routeResult.durationSeconds,
         packageType: "taxi",
+        paymentType: "enquiry",
         message: `Trip Type: ${tripType}, Time: ${formData.time}${tripType === "round-trip" ? `, Return Date: ${formData.returnDate}` : ""}`,
       };
 
@@ -545,41 +651,14 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       const data = await res.json();
 
       if (data.success) {
-        toast.success("Booking Confirmed Successfully! ✅");
-        
-        const msg = `
-*🚕 SV TOUR & TRAVELS - BOOKING CONFIRMATION*
-----------------------------------------
-🆔 *Booking ID:* ${bookingId}
-👤 *Name:* ${formData.name}
-📞 *Phone:* ${formData.phone}
-📍 *Pickup:* ${formData.pickupCity}
-🏁 *Drop:* ${formData.dropCity}
-🚗 *Vehicle:* ${selectedVehicle?.name}
-📅 *Date:* ${formData.date}
-⏰ *Time:* ${formData.time}
-🛣️ *Trip Type:* ${tripType === "one-way" ? "One Way" : "Round Trip"}
-🛣️ *Actual Driving Distance:* ${actualDistanceKm.toFixed(1)} Km (${formatDuration(routeResult.durationSeconds)})
-
-*PAYMENT DETAILS:*
-----------------------------------------
-💰 *Distance Charge:* ₹${distanceCharge} (${distance} Km)
-💵 *Rate Per Km:* ₹${ratePerKm}
-👨‍✈️ *Driver Beta:* ₹${oneTimeAllowance}
-✅ *TOTAL AMOUNT:* ₹${totalAmount}
-
-_Note: Toll, Permit, Parking & Waiting charges are extra._
-----------------------------------------
-        `;
-        const WHATSAPP_NUMBER = "918668076871";
-        window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg.trim())}`, "_blank");
-        
+        setBookingId(data.data?._id || bookingId);
+        toast.success("Taxi enquiry submitted successfully.");
         setStep(3);
       } else {
         throw new Error(data.message || "Failed to submit request");
       }
-    } catch (error: any) {
-      toast.error(error.message || "Something went wrong");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Something went wrong");
     } finally {
       setLoading(false);
     }
@@ -657,12 +736,17 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
                     autoComplete="off"
                     role="combobox"
                     aria-autocomplete="list"
+                    aria-controls="pickup-location-suggestions"
                     aria-expanded={activeLocation === "pickup" && suggestions.length > 0}
                     placeholder="Pickup City"
                     className={inputClasses("pickupCity")}
                   />
                   {activeLocation === "pickup" && (suggestionsLoading || suggestions.length > 0 || mapsError) && (
-                    <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white py-1 shadow-xl">
+                    <div
+                      id="pickup-location-suggestions"
+                      role="listbox"
+                      className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white py-1 shadow-xl"
+                    >
                       {suggestionsLoading && (
                         <div className="px-3 py-2 text-xs font-medium text-gray-500">Searching Indian locations...</div>
                       )}
@@ -701,12 +785,17 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
                     autoComplete="off"
                     role="combobox"
                     aria-autocomplete="list"
+                    aria-controls="drop-location-suggestions"
                     aria-expanded={activeLocation === "drop" && suggestions.length > 0}
                     placeholder="Drop City"
                     className={inputClasses("dropCity")}
                   />
                   {activeLocation === "drop" && (suggestionsLoading || suggestions.length > 0 || mapsError) && (
-                    <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white py-1 shadow-xl">
+                    <div
+                      id="drop-location-suggestions"
+                      role="listbox"
+                      className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white py-1 shadow-xl"
+                    >
                       {suggestionsLoading && (
                         <div className="px-3 py-2 text-xs font-medium text-gray-500">Searching Indian locations...</div>
                       )}
@@ -765,7 +854,7 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
               ) : errors.route ? (
                 <span>{errors.route}</span>
               ) : (
-                <span>Select pickup and drop suggestions to calculate the driving route.</span>
+                <span>Choose suggestions or enter pickup and destination addresses to calculate the route.</span>
               )}
             </div>
 
@@ -790,9 +879,10 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
                   <Phone size={16} className={cn("absolute left-3 top-1/2 -translate-y-1/2", errors.phone ? "text-red-400" : "text-gray-400")} />
                   <input
                     name="phone"
+                    type="tel"
                     value={formData.phone}
                     onChange={handleChange}
-                    placeholder="Phone Number"
+                    placeholder="+91 98765 43210"
                     className={inputClasses("phone")}
                   />
                 </div>
@@ -914,7 +1004,7 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
                           : "bg-[#0870b8] text-white hover:bg-[#065a94]"
                       )}>
                         {hasCurrentRoute
-                          ? `₹${(Math.round(distance * (Number(v.oneWayPrice) || 0)) + (Number(v.oneWayBeta) || 0)).toLocaleString()}`
+                          ? `₹${(Math.round(distance * normalizeConfiguredAmount(v.oneWayPrice)) + normalizeConfiguredAmount(v.oneWayBeta)).toLocaleString()}`
                           : "Route required"}
                       </div>
                       
@@ -954,113 +1044,152 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
           <motion.div
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
-            className="space-y-6"
+            className="max-w-2xl mx-auto w-full"
           >
-            <div className="bg-white border-2 border-gray-100 rounded-[2rem] p-6 space-y-6">
-              <h4 className="text-xl font-black text-gray-900 border-b border-gray-100 pb-3">Booking Summary</h4>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-4 text-xs font-medium">
-                <div className="space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Booking Id</p>
-                  <p className="text-gray-900 font-black">{bookingId}</p>
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                <h4 className="text-base sm:text-lg font-black text-gray-900">Booking Summary</h4>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                  {tripType === "one-way" ? "One Way" : "Round Trip"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+                <div>
+                  <p className="text-gray-400 font-bold uppercase tracking-wider text-[10px]">Name</p>
+                  <p className="text-gray-900 font-bold truncate">{formData.name}</p>
                 </div>
-                <div className="space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Book Type</p>
-                  <p className="text-gray-900 font-black">{tripType === "one-way" ? "One Way" : "Round Trip"}</p>
+                <div>
+                  <p className="text-gray-400 font-bold uppercase tracking-wider text-[10px]">Phone</p>
+                  <p className="text-gray-900 font-bold">{formData.phone}</p>
                 </div>
-                <div className="space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Name</p>
-                  <p className="text-gray-900 font-black">{formData.name}</p>
+                <div>
+                  <p className="text-gray-400 font-bold uppercase tracking-wider text-[10px]">Pickup</p>
+                  <p className="text-gray-900 font-bold leading-snug">{formData.pickupCity}</p>
                 </div>
-                <div className="space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Phone</p>
-                  <p className="text-gray-900 font-black">{formData.phone}</p>
+                <div>
+                  <p className="text-gray-400 font-bold uppercase tracking-wider text-[10px]">Drop</p>
+                  <p className="text-gray-900 font-bold leading-snug">{formData.dropCity}</p>
                 </div>
-                <div className="sm:col-span-2 space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Pickup</p>
-                  <p className="text-gray-900 font-black leading-relaxed">{formData.pickupCity}</p>
+                <div>
+                  <p className="text-gray-400 font-bold uppercase tracking-wider text-[10px]">Vehicle</p>
+                  <p className="text-gray-900 font-bold">{vehicles.find(v => v._id === formData.vehicleId)?.name}</p>
                 </div>
-                <div className="sm:col-span-2 space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Drop</p>
-                  <p className="text-gray-900 font-black leading-relaxed">{formData.dropCity}</p>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Car Type</p>
-                  <p className="text-gray-900 font-black">{vehicles.find(v => v._id === formData.vehicleId)?.name}</p>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-gray-400 font-bold uppercase tracking-widest text-[9px]">Booking At</p>
-                  <p className="text-gray-900 font-black">{formData.date} at {formData.time}</p>
+                <div>
+                  <p className="text-gray-400 font-bold uppercase tracking-wider text-[10px]">Pickup Date & Time</p>
+                  <p className="text-gray-900 font-bold">{formData.date} at {formData.time}</p>
                 </div>
               </div>
 
-              <div className="pt-6 border-t border-gray-100">
-                <h5 className="text-sm font-black text-gray-900 mb-4">Payment Details</h5>
-                <p className="mb-3 text-xs font-semibold text-gray-600">
-                  Google driving route: {actualDistanceKm.toFixed(1)} km · {routeResult ? formatDuration(routeResult.durationSeconds) : ""}
-                  {` (billable distance: ${distance} km)`}
-                </p>
-                <div className="border border-gray-100 rounded-xl overflow-x-auto">
-                  <table className="w-full text-left text-[11px] min-w-[300px]">
-                    <thead className="bg-gray-50 border-b border-gray-100 text-gray-500 font-bold uppercase tracking-widest">
+              <div className="pt-3 border-t border-gray-100 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <h5 className="text-xs font-black uppercase tracking-wider text-gray-800">Fare Breakdown</h5>
+                  <p className="text-[11px] font-semibold text-gray-600">
+                    Route: {actualDistanceKm.toFixed(1)} km · {routeResult ? formatDuration(routeResult.durationSeconds) : ""} (Billable: {distance} km · Min 130 km)
+                  </p>
+                </div>
+                <div className="border border-gray-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
                       <tr>
-                        <th className="px-4 py-2">Description</th>
-                        <th className="px-4 py-2 text-center">Details</th>
-                        <th className="px-4 py-2 text-right">Amount</th>
+                        <th className="px-3 py-1.5">Description</th>
+                        <th className="px-3 py-1.5 text-center">Details</th>
+                        <th className="px-3 py-1.5 text-right">Amount</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-50 font-bold text-gray-700">
+                    <tbody className="divide-y divide-gray-100 font-semibold text-gray-700">
                       <tr>
-                        <td className="px-4 py-3">Distance Charge</td>
-                        <td className="px-4 py-3 text-center">{distance} Km</td>
-                        <td className="px-4 py-3 text-right">₹{distanceCharge}</td>
+                        <td className="px-3 py-2">Distance Charge</td>
+                        <td className="px-3 py-2 text-center">{distance} km × ₹{ratePerKm}</td>
+                        <td className="px-3 py-2 text-right">₹{distanceCharge}</td>
                       </tr>
                       <tr>
-                        <td className="px-4 py-3">Rate Per Km</td>
-                        <td className="px-4 py-3 text-center">₹{ratePerKm}</td>
-                        <td className="px-4 py-3 text-right">—</td>
-                      </tr>
-                      <tr>
-                        <td className="px-4 py-3">Driver Allowance (one-time)</td>
-                        <td className="px-4 py-3 text-center">Flat</td>
-                        <td className="px-4 py-3 text-right">₹{oneTimeAllowance}</td>
+                        <td className="px-3 py-2">Driver Allowance (one-time)</td>
+                        <td className="px-3 py-2 text-center">Flat</td>
+                        <td className="px-3 py-2 text-right">₹{oneTimeAllowance}</td>
                       </tr>
                     </tbody>
-                    <tfoot className="bg-gray-50/50">
-                      <tr className="text-sm font-black text-gray-900">
-                        <td colSpan={2} className="px-4 py-4 uppercase tracking-widest">Total Amount</td>
-                        <td className="px-4 py-4 text-right">₹{totalFare}</td>
+                    <tfoot className="bg-gray-50 border-t border-gray-200">
+                      <tr className="text-xs sm:text-sm font-black text-gray-900">
+                        <td colSpan={2} className="px-3 py-2 uppercase tracking-wider">Total Trip Price</td>
+                        <td className="px-3 py-2 text-right">₹{totalFare}</td>
                       </tr>
                     </tfoot>
                   </table>
                 </div>
               </div>
 
-              <div className="flex gap-4">
+              <PaymentSection
+                paymentType={paymentType}
+                setPaymentType={setPaymentType}
+                totalAmount={totalFare}
+                disabled={checkoutStarted}
+              />
+
+              {paymentType !== "enquiry" && (
+                <div className="space-y-2.5">
+                  <label className="flex items-start gap-2.5 text-xs leading-snug text-gray-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={termsAccepted}
+                      onChange={(event) => setTermsAccepted(event.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[#10b981] shrink-0"
+                    />
+                    <span>I have reviewed my journey and fare details and agree to proceed with secure Razorpay payment.</span>
+                  </label>
+                  <PaymentButton
+                    booking={{
+                      name: formData.name,
+                      phone: normalizePhoneNumber(formData.phone),
+                      whatsappNumber: normalizePhoneNumber(formData.phone),
+                      whatsappConsent: false,
+                      email: "",
+                      pickupCity: formData.pickupCity,
+                      dropCity: formData.dropCity,
+                      pickupPlaceId: pickupPlace?.placeId || null,
+                      pickupLatitude: pickupPlace?.lat ?? null,
+                      pickupLongitude: pickupPlace?.lng ?? null,
+                      dropPlaceId: dropPlace?.placeId || null,
+                      dropLatitude: dropPlace?.lat ?? null,
+                      dropLongitude: dropPlace?.lng ?? null,
+                      date: formData.date,
+                      time: formData.time,
+                      tripType,
+                      returnDate: formData.returnDate,
+                      passengerCount: 1,
+                      vehicleId: formData.vehicleId,
+                      instructions: "",
+                    }}
+                    paymentType={paymentType}
+                    paymentPageFlow
+                    termsAccepted={termsAccepted}
+                    onBookingCreated={() => setCheckoutStarted(true)}
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-3">
                 <button
                   type="button"
+                  disabled={checkoutStarted}
                   onClick={() => setStep(1)}
-                  className="flex-1 py-4 rounded-xl border-2 border-gray-100 text-gray-500 font-black text-sm uppercase tracking-widest hover:bg-gray-50 transition-all"
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-bold text-xs uppercase tracking-wider hover:bg-gray-50 transition-all disabled:opacity-50"
                 >
                   Back
                 </button>
-                <button
-                  disabled={loading}
-                  type="submit"
-                  className="flex-[2] bg-[#10b981] hover:bg-[#059669] text-white font-black py-4 rounded-xl transition-all shadow-xl shadow-[#10b981]/20 active:scale-[0.98] disabled:opacity-70 flex items-center justify-center gap-3 uppercase tracking-widest text-sm"
-                >
-                  {loading ? <Loader2 className="animate-spin" size={20} /> : "Confirm Booking"}
-                </button>
+                {paymentType === "enquiry" && (
+                  <button
+                    disabled={loading}
+                    type="submit"
+                    className="flex-[2] bg-[#10b981] hover:bg-[#059669] text-white font-black py-2.5 rounded-xl transition-all shadow-md shadow-[#10b981]/20 active:scale-[0.98] disabled:opacity-70 flex items-center justify-center gap-2 uppercase tracking-wider text-xs"
+                  >
+                    {loading ? <Loader2 className="animate-spin" size={16} /> : "Submit Taxi Enquiry"}
+                  </button>
+                )}
               </div>
 
-              <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-r-xl space-y-2">
-                <p className="text-[10px] font-medium text-yellow-800 leading-relaxed">
-                  <span className="font-black uppercase tracking-widest mr-1">Note:</span> 
-                  Tolls, permits, parking, waiting and other unconfigured actual charges are extra.
-                </p>
-                <p className="text-[10px] font-black text-yellow-900 italic">
-                  *Minimum billing distance is 130 km.*
-                </p>
+              <div className="bg-amber-50/80 border border-amber-200/80 px-3 py-2 rounded-xl text-[11px] text-amber-900 leading-snug">
+                <span className="font-bold">Note:</span> Minimum billing distance is 130 km. Tolls, permits, parking, waiting &amp; unconfigured actual charges are extra. Please confirm cancellation &amp; refund terms with our team before paying.
               </div>
             </div>
           </motion.div>
@@ -1068,10 +1197,10 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
           <motion.div
             initial={{ opacity: 0, scale: 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-emerald-50/50 border-2 border-[#10b981] rounded-[2rem] p-8 space-y-6"
+            className="bg-emerald-50/50 border-2 border-[#059669] rounded-[2rem] p-8 space-y-6"
           >
-            <div className="flex items-center gap-3 text-[#10b981] mb-6">
-              <div className="w-10 h-10 rounded-full bg-[#10b981] text-white flex items-center justify-center">
+            <div className="flex items-center gap-3 text-[#047857] mb-6">
+              <div className="w-10 h-10 rounded-full bg-[#047857] text-white flex items-center justify-center">
                 <motion.div
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
@@ -1080,57 +1209,57 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
                   <AlertCircle size={24} className="rotate-180" />
                 </motion.div>
               </div>
-              <h4 className="text-2xl font-black uppercase tracking-tight">Booking Successful!</h4>
+              <h4 className="text-2xl font-black uppercase tracking-tight">Taxi Enquiry Received</h4>
             </div>
 
             <div className="space-y-4 text-sm font-medium text-gray-700">
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Booking Id</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Booking Id</span>
                 <span className="font-black text-gray-900">{bookingId}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Trip Type</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Trip Type</span>
                 <span className="font-black text-gray-900">{tripType === "one-way" ? "One Way" : "Round Trip"}</span>
               </div>
-              <div className="flex flex-col gap-1 py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Pickup</span>
+              <div className="flex flex-col gap-1 py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Pickup</span>
                 <span className="font-black text-gray-900 leading-tight">{formData.pickupCity}</span>
               </div>
-              <div className="flex flex-col gap-1 py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Drop</span>
+              <div className="flex flex-col gap-1 py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Drop</span>
                 <span className="font-black text-gray-900 leading-tight">{formData.dropCity}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Phone</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Phone</span>
                 <span className="font-black text-gray-900">{formData.phone}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Name</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Name</span>
                 <span className="font-black text-gray-900">{formData.name}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Pickup Date</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Pickup Date</span>
                 <span className="font-black text-gray-900">{formData.date}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Pickup Time</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Pickup Time</span>
                 <span className="font-black text-gray-900">{formData.time}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Vehicle</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Vehicle</span>
                 <span className="font-black text-gray-900">{vehicles.find(v => v._id === formData.vehicleId)?.name}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Billable Distance</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Billable Distance</span>
                 <span className="font-black text-gray-900">{distance} Km</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-emerald-100/50">
-                <span className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Google Driving Route</span>
+              <div className="flex justify-between items-center py-1 border-b border-emerald-200">
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Google Driving Route</span>
                 <span className="font-black text-gray-900">{actualDistanceKm.toFixed(1)} Km · {routeResult ? formatDuration(routeResult.durationSeconds) : ""}</span>
               </div>
               <div className="flex justify-between items-center pt-2">
-                <span className="text-[#10b981] font-black uppercase tracking-widest text-[12px]">Estimated Fare</span>
-                <span className="text-xl font-black text-[#10b981]">
+                <span className="text-[#047857] font-black uppercase tracking-widest text-[12px]">Estimated Fare</span>
+                <span className="text-xl font-black text-[#047857]">
                   ₹{totalFare}
                 </span>
               </div>
@@ -1139,7 +1268,7 @@ _Note: Toll, Permit, Parking & Waiting charges are extra._
             <button
               type="button"
               onClick={resetForm}
-              className="w-full mt-6 bg-[#10b981] hover:bg-[#059669] text-white font-black py-4 rounded-2xl transition-all shadow-xl shadow-[#10b981]/20 active:scale-[0.98] uppercase tracking-widest text-sm"
+              className="w-full mt-6 bg-[#047857] hover:bg-[#065f46] text-white font-black py-4 rounded-2xl transition-all shadow-xl shadow-[#047857]/20 active:scale-[0.98] uppercase tracking-widest text-sm"
             >
               Back To Home
             </button>

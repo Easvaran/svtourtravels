@@ -6,7 +6,10 @@ export async function DELETE() {
   try {
     await connectDB();
     // Update enquiries to be hidden from dashboard instead of deleting them
-    await Enquiry.updateMany({}, { hiddenFromDashboard: true });
+    await Enquiry.updateMany(
+      { recordType: { $ne: "taxi_booking" } },
+      { hiddenFromDashboard: true }
+    );
     
     return NextResponse.json({ success: true, message: "Recent activity cleared from dashboard" });
   } catch (error: any) {

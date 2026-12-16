@@ -1,15 +1,10 @@
 import type { Metadata } from "next";
-import { Poppins } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import { Toaster } from "react-hot-toast";
 import { SettingsProvider } from "@/lib/SettingsContext";
 import LayoutContent from "@/components/LayoutContent";
 
-const poppins = Poppins({ 
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800", "900"]
-});
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.svtourandtravels.com"),
@@ -317,7 +312,13 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className={poppins.className}>
+      <head>
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800;900&display=swap"
+        />
+      </head>
+      <body style={{ fontFamily: "'Poppins', sans-serif" }}>
         <SettingsProvider>
           <Toaster position="top-center" />
           <LayoutContent>{children}</LayoutContent>
