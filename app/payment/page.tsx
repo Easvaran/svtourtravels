@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
+  Building2,
   Car,
   Check,
   CreditCard,
@@ -70,7 +71,7 @@ const paymentMethods: Array<{
   label: string;
   detail: string;
   gatewayMethod: GatewayMethod;
-  icon: typeof Smartphone | typeof CreditCard;
+  icon: typeof Smartphone | typeof CreditCard | typeof Building2;
   mark?: string;
   accent: string;
 }> = [
@@ -79,7 +80,7 @@ const paymentMethods: Array<{
   { id: "paytm", label: "Paytm", detail: "UPI app", gatewayMethod: "upi", icon: Smartphone, mark: "P", accent: "text-[#00baf2]" },
   { id: "other-upi", label: "Other UPI", detail: "More UPI apps", gatewayMethod: "upi", icon: Smartphone, accent: "text-[#0870b8]" },
   { id: "card", label: "Cards", detail: "Credit & debit", gatewayMethod: "card", icon: CreditCard, accent: "text-[#0870b8]" },
-  { id: "netbanking", label: "Net Banking", detail: "All major banks", gatewayMethod: "netbanking", icon: CreditCard, accent: "text-[#0870b8]" },
+  { id: "netbanking", label: "Net Banking", detail: "All major banks", gatewayMethod: "netbanking", icon: Building2, accent: "text-[#0870b8]" },
 ];
 
 const formatRupees = (value: number) =>
@@ -168,6 +169,7 @@ export default function PaymentPage() {
     return booking?.fare.amountDueNow ?? 0;
   }, [booking]);
   const selectedPaymentMethod = paymentMethods.find((method) => method.id === selectedMethod) ?? paymentMethods[0];
+  const SelectedPaymentMethodIcon = selectedPaymentMethod.icon;
 
   const startCheckout = async () => {
     if (!booking || !reference || !accessToken) return;
@@ -272,100 +274,133 @@ export default function PaymentPage() {
   );
 
   return (
-    <main className="min-h-screen bg-[#f4f8fc] px-4 pb-28 pt-6 sm:py-10 lg:pb-10">
+    <main className="min-h-screen bg-gradient-to-br from-[#edf5fb] via-[#f8fafc] to-[#eaf5f3] px-4 pb-32 pt-5 sm:px-6 sm:pb-32 sm:pt-8 lg:pb-10">
       <Script
         src="https://checkout.razorpay.com/v1/checkout.js"
         strategy="lazyOnload"
         onReady={() => setScriptReady(true)}
         onError={() => setError("Secure checkout could not be loaded. Check your connection and refresh this page.")}
       />
-      <div className="mx-auto max-w-6xl">
-        <header className="mb-9 flex items-center justify-between gap-4">
+      <div className="mx-auto max-w-7xl">
+        <header className="mb-8 flex items-center justify-between gap-4 sm:mb-10">
           <Link href="/" className="flex items-center gap-3 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0870b8]">
             {settings.logoUrl ? (
-              <img src={settings.logoUrl} alt={`${settings.websiteName} logo`} className="h-12 max-w-40 object-contain" />
+              <img src={settings.logoUrl} alt={`${settings.websiteName} logo`} className="h-11 max-w-40 object-contain sm:h-12" />
             ) : (
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0870b8] text-white shadow-md shadow-blue-900/15">
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0870b8] to-[#0d9488] text-white shadow-lg shadow-blue-900/15">
                 <Car size={22} />
               </span>
             )}
             <span>
-              <span className="block text-sm font-black tracking-wide text-slate-900">
+              <span className="block text-sm font-black tracking-wide text-[#0d2843] sm:text-base">
                 {settings.websiteName || "SV Tour & Travels"}
               </span>
-              <span className="block text-xs font-semibold text-slate-500">Taxi booking</span>
+              <span className="mt-0.5 block text-[11px] font-semibold tracking-wide text-slate-500">TAXI BOOKING</span>
             </span>
           </Link>
-          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-2 text-xs font-bold text-emerald-700">
-            <LockKeyhole size={14} /> Secure payment
+          <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-emerald-200/80 bg-white/85 px-3 py-2 text-[11px] font-bold text-emerald-800 shadow-sm sm:px-4 sm:text-xs">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50">
+              <LockKeyhole size={13} />
+            </span>
+            <span>Secure checkout</span>
           </span>
         </header>
 
         {loadingBooking ? (
-          <section className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-sm">
+          <section className="rounded-[28px] border border-white/80 bg-white/90 p-10 text-center shadow-[0_24px_70px_-44px_rgba(13,40,67,0.35)] sm:p-14">
             <Loader2 className="mx-auto mb-4 animate-spin text-[#0870b8]" size={34} />
             <h1 className="text-xl font-black text-slate-900">Loading your booking</h1>
             <p className="mt-2 text-sm text-slate-500">Getting your journey and payment summary ready.</p>
           </section>
         ) : error && !booking ? (
-          <section className="mx-auto max-w-xl rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-12">
-            <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
+          <section className="mx-auto max-w-xl rounded-[28px] border border-white/80 bg-white/90 p-7 text-center shadow-[0_24px_70px_-44px_rgba(13,40,67,0.35)] sm:p-12">
+            <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 ring-1 ring-amber-100">
               <ShieldCheck size={26} />
             </div>
             <h1 className="text-2xl font-black text-slate-900">Payment page unavailable</h1>
             <p className="mt-3 text-sm leading-6 text-slate-600">{error}</p>
-            <Link href="/" className="mt-7 inline-flex items-center justify-center gap-2 rounded-xl bg-[#0870b8] px-5 py-3 text-sm font-black text-white hover:bg-blue-700">
+            <Link href="/" className="mt-7 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#0870b8] to-[#0d9488] px-5 py-3 text-sm font-black text-white shadow-lg shadow-blue-900/15 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl">
               <ArrowLeft size={16} /> Return to booking
             </Link>
           </section>
         ) : booking ? (
           <>
-            <div className="mb-7">
-              <p className="mb-2 text-xs font-black uppercase tracking-[0.18em] text-[#0870b8]">Review &amp; pay</p>
-              <h1 className="text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">Your journey, ready to go.</h1>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-                Review your trip and choose how to pay. Razorpay securely processes the selected payment method.
-              </p>
+            <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="mb-2 text-[11px] font-black uppercase tracking-[0.2em] text-[#0870b8]">Review &amp; pay</p>
+                <h1 className="text-[30px] font-black leading-tight tracking-[-0.04em] text-[#0d2843] sm:text-4xl lg:text-[42px]">
+                  Your journey, ready to go.
+                </h1>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-[15px]">
+                  Check your trip details and fare, then continue with your preferred secure payment method.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 self-start rounded-xl border border-white/80 bg-white/75 px-3.5 py-2.5 text-xs font-semibold text-slate-600 shadow-sm sm:self-auto">
+                <ShieldCheck size={16} className="shrink-0 text-emerald-600" />
+                <span>Verified securely by our server</span>
+              </div>
             </div>
 
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_390px]">
-              <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-                <div className="bg-[#0d2843] px-6 py-5 text-white sm:px-8">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-200">Booking summary</p>
-                      <p className="mt-2 text-lg font-black text-white">{booking.bookingReference}</p>
+            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.75fr)] lg:gap-7">
+              <section className="overflow-hidden rounded-[26px] border border-white/90 bg-white shadow-[0_24px_70px_-44px_rgba(13,40,67,0.38)]">
+                <div className="relative overflow-hidden bg-gradient-to-r from-[#0d2843] via-[#123b59] to-[#0870b8] px-5 py-5 text-white sm:px-8 sm:py-6">
+                  <div className="absolute -right-10 -top-20 h-48 w-48 rounded-full border border-white/10" aria-hidden="true" />
+                  <div className="absolute -right-2 -top-12 h-32 w-32 rounded-full border border-white/10" aria-hidden="true" />
+                  <div className="relative flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-blue-100/80">Booking reference</p>
+                      <p className="mt-2 break-all text-lg font-black tracking-wide text-white sm:text-xl">{booking.bookingReference}</p>
                     </div>
-                    <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-blue-50">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[10px] font-bold text-white backdrop-blur-sm sm:text-xs">
+                      <Car size={13} />
                       {booking.paymentType === "advance" ? "10% advance" : "Full payment"}
                     </span>
                   </div>
                 </div>
 
                 <div className="p-5 sm:p-8">
-                  <div className="relative grid gap-5 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
-                    <div className="flex gap-3">
-                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#0870b8]">
-                        <MapPin size={18} />
+                  <div className="mb-5 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#0870b8]">Your route</p>
+                      <p className="mt-1 text-xs font-medium text-slate-500">Trip overview</p>
+                    </div>
+                    {booking.journey.distanceKm > 0 && (
+                      <span className="rounded-full bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-600 ring-1 ring-slate-200/80">
+                        {booking.journey.distanceKm} km
                       </span>
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pickup</p>
-                        <p className="mt-1 break-words text-base font-black text-slate-900">{booking.journey.pickup}</p>
+                    )}
+                  </div>
+
+                  <div className="relative grid gap-5 sm:grid-cols-[minmax(0,1fr)_76px_minmax(0,1fr)] sm:items-center sm:gap-3">
+                    <div className="absolute bottom-9 left-[18px] top-9 border-l-2 border-dashed border-slate-200 sm:hidden" aria-hidden="true" />
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <span className="relative z-10 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#eaf4fb] text-[#0870b8] ring-4 ring-white">
+                        <MapPin size={19} />
+                      </span>
+                      <div className="min-w-0 pt-0.5">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Pickup</p>
+                        <p className="mt-1.5 break-words text-sm font-black leading-5 text-[#0d2843] sm:text-[15px]">{booking.journey.pickup}</p>
                       </div>
                     </div>
-                    <div className="hidden text-slate-300 sm:block"><ArrowRight size={20} /></div>
-                    <div className="flex gap-3">
-                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                        <MapPin size={18} />
+                    <div className="hidden items-center sm:flex" aria-hidden="true">
+                      <span className="h-px flex-1 border-t-2 border-dashed border-slate-200" />
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-50 text-[#0870b8] ring-1 ring-slate-200/80">
+                        <ArrowRight size={15} />
                       </span>
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Drop-off</p>
-                        <p className="mt-1 break-words text-base font-black text-slate-900">{booking.journey.destination}</p>
+                      <span className="h-px flex-1 border-t-2 border-dashed border-slate-200" />
+                    </div>
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <span className="relative z-10 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#e8f6f2] text-[#0d9488] ring-4 ring-white">
+                        <MapPin size={19} />
+                      </span>
+                      <div className="min-w-0 pt-0.5">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Drop-off</p>
+                        <p className="mt-1.5 break-words text-sm font-black leading-5 text-[#0d2843] sm:text-[15px]">{booking.journey.destination}</p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="mt-7 grid grid-cols-2 gap-x-4 gap-y-5 border-t border-slate-100 pt-6 sm:grid-cols-3">
+                  <div className="mt-7 grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-5 sm:grid-cols-3 sm:gap-3 sm:pt-6">
                     <SummaryItem label="Travel date" value={booking.journey.travelDate || "To be confirmed"} />
                     <SummaryItem label="Departure" value={booking.journey.time || "To be confirmed"} />
                     <SummaryItem label="Trip" value={booking.journey.tripType || "One way"} />
@@ -376,12 +411,21 @@ export default function PaymentPage() {
                 </div>
               </section>
 
-              <aside className="h-fit rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7 lg:sticky lg:top-6">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="text-[#0870b8]" size={19} />
-                  <h2 className="text-lg font-black text-slate-900">Fare &amp; payment</h2>
+              <aside className="h-fit rounded-[26px] border border-white/90 bg-white p-5 shadow-[0_24px_70px_-44px_rgba(13,40,67,0.38)] sm:p-7 lg:sticky lg:top-6">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#eaf4fb] text-[#0870b8]">
+                      <ShieldCheck size={20} />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-black text-[#0d2843] sm:text-lg">Fare &amp; payment</h2>
+                      <p className="mt-0.5 text-[11px] font-medium text-slate-500">Your confirmed trip estimate</p>
+                    </div>
+                  </div>
+                  <BadgeCheck size={19} className="shrink-0 text-emerald-600" />
                 </div>
-                <div className="mt-5 space-y-3 border-b border-slate-100 pb-5">
+
+                <div className="mt-5 space-y-3.5 border-b border-slate-100 pb-5">
                   {booking.fare.distanceCharge !== null && booking.journey.distanceKm > 0 && (
                     <PriceRow
                       label={`${booking.journey.distanceKm} km × ${formatRate(booking.fare.ratePerKm ?? 0)}/km`}
@@ -395,16 +439,18 @@ export default function PaymentPage() {
                   {booking.fare.paidAmount > 0 && (
                     <PriceRow label="Paid so far" value={`− ${formatRupees(booking.fare.paidAmount)}`} />
                   )}
+                </div>
+                <div className="mt-4 rounded-2xl border border-[#dcecf5] bg-gradient-to-r from-[#eff7fc] to-[#eff9f6] p-4 sm:p-5">
                   <PriceRow
-                    label={booking.paymentType === "advance" && booking.fare.paidAmount === 0 ? "10% advance due now" : "Due now"}
+                    label={booking.paymentType === "advance" && booking.fare.paidAmount === 0 ? "Payable now · 10% advance" : "Payable now"}
                     value={formatRupees(payableAmount)}
                     prominent
                   />
                 </div>
 
-                <fieldset className="mt-5">
-                  <legend className="mb-3 text-xs font-black uppercase tracking-wider text-slate-500">Select how to pay</legend>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-2">
+                <fieldset className="mt-6">
+                  <legend className="mb-3.5 text-xs font-black uppercase tracking-[0.14em] text-slate-600">Choose a payment method</legend>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-2">
                     {paymentMethods.map(({ id, label, detail, icon: Icon, mark, accent }) => {
                       const selected = selectedMethod === id;
                       return (
@@ -413,30 +459,41 @@ export default function PaymentPage() {
                           type="button"
                           aria-pressed={selected}
                           onClick={() => setSelectedMethod(id)}
-                          className={`min-h-[82px] rounded-2xl border p-3 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] ${
+                          className={`group relative flex min-h-[96px] flex-col justify-between rounded-2xl border p-3.5 text-left transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] sm:min-h-[100px] ${
                             selected
-                              ? "border-[#0870b8] bg-blue-50/70 shadow-sm ring-1 ring-[#0870b8]/20"
-                              : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                              ? "border-[#0870b8] bg-gradient-to-br from-[#f0f8fd] to-white shadow-[0_8px_24px_-16px_rgba(8,112,184,0.7)] ring-1 ring-[#0870b8]/25"
+                              : "border-slate-200/90 bg-white hover:-translate-y-0.5 hover:border-[#9ec9df] hover:bg-slate-50/80 hover:shadow-md"
                           }`}
                         >
-                          <span className="flex items-center justify-between">
-                            <span className={`flex h-7 min-w-7 items-center justify-center rounded-lg bg-white px-1 text-sm font-black shadow-sm ${accent}`}>
-                              {mark || <Icon size={16} />}
+                          <span className="flex w-full items-start justify-between gap-2">
+                            <span className={`flex h-9 min-w-9 items-center justify-center rounded-xl bg-white px-1.5 text-sm font-black shadow-sm ring-1 ring-slate-100 ${accent}`}>
+                              {mark || <Icon size={17} />}
                             </span>
-                            {selected && <Check size={15} className="text-[#0870b8]" />}
+                            {selected ? (
+                              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0870b8] text-white">
+                                <Check size={12} strokeWidth={3} />
+                              </span>
+                            ) : (
+                              <span className="mt-1 h-3.5 w-3.5 rounded-full border border-slate-300 transition-colors group-hover:border-[#0870b8]" />
+                            )}
                           </span>
-                          <span className="mt-2 block text-xs font-black text-slate-900">{label}</span>
-                          <span className="mt-0.5 block text-[10px] font-medium text-slate-500">{detail}</span>
+                          <span className="mt-3 block text-xs font-black leading-4 text-[#0d2843] sm:text-[13px]">{label}</span>
+                          <span className="mt-0.5 block text-[10px] font-medium leading-4 text-slate-500">{detail}</span>
                         </button>
                       );
                     })}
                   </div>
                 </fieldset>
 
-                <div className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3.5 py-3">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Selected payment method</p>
-                    <p className="mt-0.5 truncate text-sm font-black text-slate-900">{selectedPaymentMethod.label}</p>
+                <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#0870b8] shadow-sm ring-1 ring-slate-200/80">
+                      <SelectedPaymentMethodIcon size={16} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Selected method</p>
+                      <p className="mt-0.5 truncate text-xs font-black text-[#0d2843]">{selectedPaymentMethod.label}</p>
+                    </div>
                   </div>
                   <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200">
                     {selectedPaymentMethod.gatewayMethod === "upi" ? "UPI" : selectedPaymentMethod.label}
@@ -444,51 +501,51 @@ export default function PaymentPage() {
                 </div>
 
                 {selectedPaymentMethod.gatewayMethod === "upi" && (
-                  <p className="mt-3 text-[11px] leading-5 text-slate-500">
-                    Razorpay opens its secure UPI checkout, where you can choose an available app such as Google Pay, PhonePe or Paytm. The selected UPI option here filters checkout to UPI; app availability is confirmed by Razorpay.
+                  <p className="mt-3 rounded-xl bg-blue-50/70 px-3.5 py-3 text-[10px] leading-5 text-slate-600">
+                    Razorpay securely presents the UPI apps available on your device. Complete app selection in its checkout.
                   </p>
                 )}
 
-                {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-xs leading-5 text-red-700">{error}</p>}
+                {error && <p role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 p-3 text-xs leading-5 text-red-700">{error}</p>}
 
                 <button
                   type="button"
                   disabled={processing || alreadyPaid || payableAmount <= 0 || !scriptReady}
                   onClick={startCheckout}
-                  className="mt-5 hidden min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0870b8] px-4 py-3 text-sm font-black text-white shadow-md shadow-blue-900/10 transition-colors hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55 lg:flex"
+                  className="mt-5 hidden min-h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#0870b8] to-[#0d9488] px-4 py-3.5 text-sm font-black text-white shadow-[0_12px_28px_-14px_rgba(8,112,184,0.8)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55 lg:flex"
                 >
-                  {processing ? <Loader2 size={17} className="animate-spin" /> : <LockKeyhole size={16} />}
+                  {processing ? <Loader2 size={18} className="animate-spin" /> : <LockKeyhole size={17} />}
                   <span>{alreadyPaid ? "Payment already received" : !scriptReady ? "Preparing secure checkout…" : `Pay ${formatRupees(payableAmount)}`}</span>
-                  {!processing && !alreadyPaid && scriptReady && <ArrowRight size={16} />}
+                  {!processing && !alreadyPaid && scriptReady && <ArrowRight size={17} />}
                 </button>
 
-                <p className="mt-4 flex items-start gap-2 text-[11px] leading-5 text-slate-500">
+                <p className="mt-4 flex items-start gap-2.5 text-[10px] leading-5 text-slate-500">
                   <ShieldCheck className="mt-0.5 shrink-0 text-emerald-600" size={15} />
-                  <span>Payment details are entered only in Razorpay’s secure checkout. Your booking is confirmed only after our server verifies the payment.</span>
+                  <span>Payment details stay in Razorpay’s secure checkout. Your booking is confirmed only after our server verifies the payment.</span>
                 </p>
               </aside>
             </div>
 
-            <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
-              <div className="mx-auto flex max-w-6xl items-center gap-4">
+            <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/70 bg-white/90 px-4 pb-3 pt-3 shadow-[0_-12px_32px_rgba(13,40,67,0.12)] backdrop-blur-xl lg:hidden">
+              <div className="mx-auto flex max-w-7xl items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Payable now</p>
-                  <p className="truncate text-lg font-black text-slate-900">{formatRupees(payableAmount)}</p>
+                  <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">Payable now</p>
+                  <p className="truncate text-lg font-black leading-6 tabular-nums text-[#0d2843]">{formatRupees(payableAmount)}</p>
                   <p className="truncate text-[10px] font-semibold text-slate-500">via {selectedPaymentMethod.label}</p>
                 </div>
                 <button
                   type="button"
                   disabled={processing || alreadyPaid || payableAmount <= 0 || !scriptReady}
                   onClick={startCheckout}
-                  className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[#0870b8] px-4 py-3 text-sm font-black text-white shadow-md shadow-blue-900/10 transition-colors hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55"
+                  className="flex min-h-12 min-w-0 flex-[1.15] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0870b8] to-[#0d9488] px-3 py-3 text-xs font-black text-white shadow-lg shadow-blue-900/15 transition-all duration-200 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55"
                 >
-                  {processing ? <Loader2 size={17} className="animate-spin" /> : <LockKeyhole size={16} />}
-                  <span>{alreadyPaid ? "Already paid" : !scriptReady ? "Preparing…" : `Pay ${formatRupees(payableAmount)}`}</span>
+                  {processing ? <Loader2 size={16} className="animate-spin" /> : <LockKeyhole size={15} />}
+                  <span className="truncate">{alreadyPaid ? "Already paid" : !scriptReady ? "Preparing…" : `Pay ${formatRupees(payableAmount)}`}</span>
                 </button>
               </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500">
+            <div className="mt-7 flex items-center justify-center gap-2 text-[11px] font-semibold text-slate-500">
               <BadgeCheck size={15} className="text-emerald-600" />
               <span>Booking and payment status are verified by our server.</span>
             </div>
@@ -501,9 +558,9 @@ export default function PaymentPage() {
 
 function SummaryItem({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0">
-      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
-      <p className="mt-1 truncate text-sm font-bold text-slate-800">{value}</p>
+    <div className="min-w-0 rounded-2xl border border-slate-100 bg-slate-50/75 p-3 sm:p-3.5">
+      <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-400 sm:text-[10px]">{label}</p>
+      <p className="mt-1 truncate text-xs font-bold text-slate-800 sm:text-sm">{value}</p>
     </div>
   );
 }
@@ -511,8 +568,10 @@ function SummaryItem({ label, value }: { label: string; value: string }) {
 function PriceRow({ label, value, prominent = false }: { label: string; value: string; prominent?: boolean }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <span className={`text-sm ${prominent ? "font-black text-slate-900" : "font-semibold text-slate-500"}`}>{label}</span>
-      <span className={`${prominent ? "text-lg font-black text-[#0870b8]" : "text-sm font-bold text-slate-700"}`}>{value}</span>
+      <span className={`text-xs leading-5 sm:text-sm ${prominent ? "font-bold text-[#0d2843]" : "font-medium text-slate-500"}`}>{label}</span>
+      <span className={`${prominent ? "text-xl font-black text-[#0870b8] sm:text-2xl" : "text-xs font-bold text-slate-700 sm:text-sm"} shrink-0 text-right tabular-nums`}>
+        {value}
+      </span>
     </div>
   );
 }
