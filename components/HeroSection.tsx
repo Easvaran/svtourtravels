@@ -112,17 +112,21 @@ const HeroSection = () => {
       </div>
 
       {/* Slide Indicators */}
-      <div className="absolute bottom-8 right-8 z-20 flex gap-2">
+      <div className="absolute bottom-8 right-8 z-20 -mr-1 flex">
         {slides.map((_, index) => (
           <button
             key={index}
             onClick={() => setCurrentSlide(index)}
             aria-label={`Show slide ${index + 1}`}
-            className={cn(
-              "h-1.5 rounded-full transition-all duration-300",
-              currentSlide === index ? "w-8 bg-emerald-500" : "w-4 bg-white/30"
-            )}
-          />
+            className="flex h-11 items-center justify-center px-1"
+          >
+            <span
+              className={cn(
+                "h-1.5 rounded-full transition-all duration-300",
+                currentSlide === index ? "w-8 bg-emerald-500" : "w-4 bg-white/30"
+              )}
+            />
+          </button>
         ))}
       </div>
 

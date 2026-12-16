@@ -35,7 +35,7 @@ const Footer = () => {
   }, []);
 
   return (
-    <footer className="bg-[#0f172a] text-white py-16 px-4 border-t border-white/5">
+    <footer className="bg-[#0f172a] text-white py-16 pb-[calc(16rem_+_env(safe-area-inset-bottom))] px-4 border-t border-white/5 md:pb-[calc(12rem_+_env(safe-area-inset-bottom))]">
       <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-16">
         {/* Brand Section */}
         <div className="space-y-6">
@@ -131,7 +131,7 @@ const Footer = () => {
               <div className="w-10 h-10 bg-[#00bcd4] rounded-xl flex items-center justify-center text-white shrink-0 shadow-lg shadow-[#00bcd4]/20 group-hover:scale-110 transition-transform">
                 <Mail size={18} />
               </div>
-              <span className="text-gray-300 text-[14px]">{settings.contactEmail}</span>
+              <span className="min-w-0 break-words text-gray-300 text-[14px]">{settings.contactEmail}</span>
             </li>
           </ul>
         </div>

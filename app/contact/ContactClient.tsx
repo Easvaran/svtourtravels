@@ -74,7 +74,7 @@ export default function ContactClient() {
                   {info.icon}
                 </div>
                 <h3 className="text-gray-500 font-bold uppercase tracking-widest text-xs">{info.title}</h3>
-                <p className="text-xl font-bold text-gray-900">{info.value}</p>
+                <p className="text-xl font-bold text-gray-900 break-words">{info.value}</p>
                 <p className="text-gray-400 text-sm">{info.sub}</p>
               </motion.div>
             ))}
