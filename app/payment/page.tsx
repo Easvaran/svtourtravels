@@ -66,17 +66,16 @@ interface CheckoutResponse {
   razorpay_signature: string;
 }
 
-interface RazorpayIntentResponse {
-  paymentData: CheckoutResponse;
-}
+type RazorpayIntentResponse = CheckoutResponse;
 
 interface RazorpayIntentFailure {
   error?: { description?: string };
+  description?: string;
 }
 
 interface RazorpayIntentInstance {
   on(event: "payment.success", callback: (response: RazorpayIntentResponse) => void): void;
-  on(event: "payment.failure", callback: (response: RazorpayIntentFailure) => void): void;
+  on(event: "payment.error", callback: (response: RazorpayIntentFailure) => void): void;
   createPayment: (
     payment: {
       amount: number;
@@ -148,9 +147,13 @@ export default function PaymentPage() {
   const [scriptReady, setScriptReady] = useState(false);
   const [intentScriptSettled, setIntentScriptSettled] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [preparingPhonePeOrder, setPreparingPhonePeOrder] = useState(false);
+  const [phonePeOrder, setPhonePeOrder] = useState<OrderResponse | null>(null);
   const [error, setError] = useState("");
   const [selectedMethod, setSelectedMethod] = useState<PaymentChoiceId>("gpay");
   const idempotencyKey = useRef("");
+  const processingRef = useRef(false);
+  const phonePeOrderRequest = useRef<Promise<OrderResponse> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -204,6 +207,51 @@ export default function PaymentPage() {
   }, [booking]);
   const selectedPaymentMethod = paymentMethods.find((method) => method.id === selectedMethod) ?? paymentMethods[0];
   const SelectedPaymentMethodIcon = selectedPaymentMethod.icon;
+  const isAndroidDevice = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+  const phonePeIntentSelected = isAndroidDevice && selectedMethod === "phonepe";
+  const preparingSelectedPhonePe = phonePeIntentSelected && preparingPhonePeOrder;
+
+  const createPaymentOrder = async (): Promise<OrderResponse> => {
+    if (!booking || !reference || !accessToken) {
+      throw new Error("Booking details are not ready for payment.");
+    }
+
+    idempotencyKey.current ||= crypto.randomUUID();
+    const response = await fetch("/api/razorpay/order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bookingReference: reference,
+        accessToken,
+        idempotencyKey: idempotencyKey.current,
+      }),
+    });
+    const order = await response.json() as Partial<OrderResponse> & { error?: string };
+    if (!response.ok || !order.id || !order.amount || !order.key || !order.currency) {
+      throw new Error(order.error || "A secure payment order could not be created.");
+    }
+    return order as OrderResponse;
+  };
+
+  const preparePhonePeOrder = async () => {
+    if (phonePeOrder || phonePeOrderRequest.current) return;
+
+    setPreparingPhonePeOrder(true);
+    setError("");
+    const request = createPaymentOrder();
+    phonePeOrderRequest.current = request;
+    try {
+      setPhonePeOrder(await request);
+    } catch (cause) {
+      idempotencyKey.current = "";
+      setError(cause instanceof Error ? cause.message : "PhonePe payment could not be prepared. Please try again.");
+    } finally {
+      if (phonePeOrderRequest.current === request) {
+        phonePeOrderRequest.current = null;
+        setPreparingPhonePeOrder(false);
+      }
+    }
+  };
 
   const handlePaymentSuccess = async (result: CheckoutResponse) => {
     try {
@@ -230,28 +278,81 @@ export default function PaymentPage() {
 
   const startCheckout = async () => {
     if (!booking || !reference || !accessToken) return;
+    if (processingRef.current) return;
     if (!window.Razorpay || !scriptReady) {
       setError("Secure checkout is still loading. Please try again in a moment.");
       return;
     }
 
+    if (selectedMethod === "phonepe" && isAndroidDevice) {
+      if (!window.RazorpayCustom) {
+        setError("PhonePe direct launch is unavailable right now. Refresh the page or choose another payment method.");
+        return;
+      }
+      if (!phonePeOrder) {
+        if (!preparingPhonePeOrder) void preparePhonePeOrder();
+        return;
+      }
+
+      processingRef.current = true;
+      setProcessing(true);
+      setError("");
+      let intentTimeout: ReturnType<typeof setTimeout> | null = null;
+      const clearIntentTimeout = () => {
+        if (intentTimeout) {
+          clearTimeout(intentTimeout);
+          intentTimeout = null;
+        }
+      };
+      try {
+        const intentCheckout = new window.RazorpayCustom({ key: phonePeOrder.key });
+        intentCheckout.on("payment.success", (result) => {
+          clearIntentTimeout();
+          void handlePaymentSuccess(result);
+        });
+        intentCheckout.on("payment.error", (result) => {
+          clearIntentTimeout();
+          processingRef.current = false;
+          setProcessing(false);
+          setError(
+            result.error?.description ||
+              result.description ||
+              "PhonePe could not be opened or the payment was cancelled. Check that the app is installed and try again."
+          );
+        });
+        intentTimeout = setTimeout(() => {
+          processingRef.current = false;
+          setProcessing(false);
+          setError("PhonePe did not respond. Please try again or choose another payment method.");
+        }, 8000);
+        intentCheckout.createPayment(
+          {
+            amount: phonePeOrder.amount,
+            method: "upi",
+            contact: booking.customer.phone,
+            email: booking.customer.email,
+            order_id: phonePeOrder.id,
+          },
+          { app: "phonepe" }
+        );
+      } catch (cause) {
+        clearIntentTimeout();
+        processingRef.current = false;
+        setProcessing(false);
+        setError(
+          cause instanceof Error
+            ? `PhonePe could not be opened: ${cause.message}`
+            : "PhonePe could not be opened. Check that the app is installed and try again."
+        );
+      }
+      return;
+    }
+
+    processingRef.current = true;
     setProcessing(true);
     setError("");
     try {
-      idempotencyKey.current ||= crypto.randomUUID();
-      const response = await fetch("/api/razorpay/order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          bookingReference: reference,
-          accessToken,
-          idempotencyKey: idempotencyKey.current,
-        }),
-      });
-      const order = await response.json() as Partial<OrderResponse> & { error?: string };
-      if (!response.ok || !order.id || !order.amount || !order.key || !order.currency) {
-        throw new Error(order.error || "A secure payment order could not be created.");
-      }
+      const order = await createPaymentOrder();
 
       const RazorpayCheckout = window.Razorpay;
       if (!RazorpayCheckout || !scriptReady) {
@@ -260,33 +361,6 @@ export default function PaymentPage() {
 
       const preferredMethod = paymentMethods.find((method) => method.id === selectedMethod);
       if (!preferredMethod) throw new Error("Choose a payment method to continue.");
-
-      const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      if (selectedMethod === "phonepe" && isMobileDevice && window.RazorpayCustom) {
-        const intentCheckout = new window.RazorpayCustom({ key: order.key });
-        intentCheckout.on("payment.success", (result) => {
-          void handlePaymentSuccess(result.paymentData);
-        });
-        intentCheckout.on("payment.failure", (result) => {
-          setProcessing(false);
-          setError(result.error?.description || "PhonePe could not open. Check that the app is installed and try again.");
-        });
-        intentCheckout.createPayment(
-          {
-            amount: order.amount,
-            method: "upi",
-            contact: booking.customer.phone,
-            email: booking.customer.email,
-            order_id: order.id,
-          },
-          { app: "phonepe" }
-        );
-        return;
-      }
-
-      if (selectedMethod === "phonepe" && isMobileDevice) {
-        toast.error("Direct PhonePe launch is unavailable. Continuing with secure checkout.");
-      }
 
       const checkout = new RazorpayCheckout({
         key: order.key,
@@ -316,15 +390,22 @@ export default function PaymentPage() {
           },
         },
         handler: handlePaymentSuccess,
-        modal: { ondismiss: () => setProcessing(false) },
+        modal: {
+          ondismiss: () => {
+            processingRef.current = false;
+            setProcessing(false);
+          },
+        },
       });
       checkout.on("payment.failed", () => {
+        processingRef.current = false;
         setProcessing(false);
         router.push(`/payment-failed?reference=${encodeURIComponent(reference)}`);
       });
       checkout.open();
     } catch (cause) {
       idempotencyKey.current = "";
+      processingRef.current = false;
       setError(cause instanceof Error ? cause.message : "Secure checkout could not be started.");
       setProcessing(false);
     }
@@ -533,7 +614,11 @@ export default function PaymentPage() {
                           key={id}
                           type="button"
                           aria-pressed={selected}
-                          onClick={() => setSelectedMethod(id)}
+                          onClick={() => {
+                            setSelectedMethod(id);
+                            setError("");
+                            if (id === "phonepe" && isAndroidDevice) void preparePhonePeOrder();
+                          }}
                           className={`group relative flex min-h-[96px] flex-col justify-between rounded-2xl border p-3.5 text-left transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] sm:min-h-[100px] ${
                             selected
                               ? "border-[#0870b8] bg-gradient-to-br from-[#f0f8fd] to-white shadow-[0_8px_24px_-16px_rgba(8,112,184,0.7)] ring-1 ring-[#0870b8]/25"
@@ -577,7 +662,7 @@ export default function PaymentPage() {
 
                 {selectedPaymentMethod.gatewayMethod === "upi" && (
                   <p className="mt-3 rounded-xl bg-blue-50/70 px-3.5 py-3 text-[10px] leading-5 text-slate-600">
-                    On supported phones, PhonePe opens directly when selected. Desktop UPI payments continue through secure Razorpay checkout.
+                    On Android, PhonePe opens directly when selected. Other devices use secure Razorpay checkout.
                   </p>
                 )}
 
@@ -585,12 +670,12 @@ export default function PaymentPage() {
 
                 <button
                   type="button"
-                  disabled={processing || alreadyPaid || payableAmount <= 0 || !scriptReady}
+                  disabled={processing || preparingSelectedPhonePe || alreadyPaid || payableAmount <= 0 || !scriptReady}
                   onClick={startCheckout}
                   className="mt-5 hidden min-h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#0870b8] to-[#0d9488] px-4 py-3.5 text-sm font-black text-white shadow-[0_12px_28px_-14px_rgba(8,112,184,0.8)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55 lg:flex"
                 >
-                  {processing ? <Loader2 size={18} className="animate-spin" /> : <LockKeyhole size={17} />}
-                  <span>{alreadyPaid ? "Payment already received" : !scriptReady ? "Preparing secure checkout…" : `Pay ${formatRupees(payableAmount)}`}</span>
+                  {processing || preparingSelectedPhonePe ? <Loader2 size={18} className="animate-spin" /> : <LockKeyhole size={17} />}
+                  <span>{alreadyPaid ? "Payment already received" : preparingSelectedPhonePe ? "Preparing PhonePe…" : !scriptReady ? "Preparing secure checkout…" : `Pay ${formatRupees(payableAmount)}`}</span>
                   {!processing && !alreadyPaid && scriptReady && <ArrowRight size={17} />}
                 </button>
 
@@ -610,12 +695,12 @@ export default function PaymentPage() {
                 </div>
                 <button
                   type="button"
-                  disabled={processing || alreadyPaid || payableAmount <= 0 || !scriptReady}
+                  disabled={processing || preparingSelectedPhonePe || alreadyPaid || payableAmount <= 0 || !scriptReady}
                   onClick={startCheckout}
                   className="flex min-h-12 min-w-0 flex-[1.15] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0870b8] to-[#0d9488] px-3 py-3 text-xs font-black text-white shadow-lg shadow-blue-900/15 transition-all duration-200 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55"
                 >
-                  {processing ? <Loader2 size={16} className="animate-spin" /> : <LockKeyhole size={15} />}
-                  <span className="truncate">{alreadyPaid ? "Already paid" : !scriptReady ? "Preparing…" : `Pay ${formatRupees(payableAmount)}`}</span>
+                  {processing || preparingSelectedPhonePe ? <Loader2 size={16} className="animate-spin" /> : <LockKeyhole size={15} />}
+                  <span className="truncate">{alreadyPaid ? "Already paid" : preparingSelectedPhonePe ? "Preparing PhonePe…" : !scriptReady ? "Preparing…" : `Pay ${formatRupees(payableAmount)}`}</span>
                 </button>
               </div>
             </div>
