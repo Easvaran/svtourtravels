@@ -163,6 +163,19 @@ test("taxi booking validates input and derives fare on the server", async () => 
   assert.equal(harness.routeCalls, 1);
 });
 
+test("taxi booking accepts an omitted or empty optional email", async () => {
+  for (const email of ["", undefined]) {
+    const harness = createBookingRouteHarness();
+    const accessToken = harness.accessTokenModule.createBookingAccessToken();
+    const payload = { ...validBookingRequest(accessToken), email };
+    const response = await harness.route.POST(makeRequest(payload));
+
+    assert.equal(response.status, 201);
+    const savedBooking = Array.from(harness.persistedBookings.values())[0];
+    assert.equal(savedBooking.email, "");
+  }
+});
+
 test("duplicate taxi booking requests return the original booking", async () => {
   const harness = createBookingRouteHarness();
   const accessToken = harness.accessTokenModule.createBookingAccessToken();
@@ -237,6 +250,53 @@ test("duplicate Razorpay capture webhooks reconcile only once", async (t) => {
 
   assert.equal(first.status, 200);
   assert.equal(first.body.duplicate, undefined);
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.body.duplicate, true);
+  assert.equal(reconcileCalls, 1);
+});
+
+test("Razorpay QR credit webhooks reconcile the captured QR payment", async (t) => {
+  const originalSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  process.env.RAZORPAY_WEBHOOK_SECRET = "test-webhook-secret";
+  t.after(() => {
+    if (originalSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+    else process.env.RAZORPAY_WEBHOOK_SECRET = originalSecret;
+  });
+
+  const payment = {
+    bookingReference: "SVT-0123456789ABCDEF",
+    razorpayQrCodeId: "qr_123",
+    webhookEventIds: [],
+  };
+  let reconcileCalls = 0;
+  const handler = loadTypeScriptModule("app/api/razorpay/webhook/route.ts", {
+    "next/server": nextServerMock,
+    "@/lib/mongodb": { default: async () => {} },
+    "@/lib/payment-reconciliation": {
+      PaymentReconciliationError: class PaymentReconciliationError extends Error {},
+      confirmCapturedPayment: async () => {},
+      confirmCapturedQrPayment: async (_reference, _qrCodeId, _paymentId, eventId) => {
+        reconcileCalls += 1;
+        payment.webhookEventIds.push(eventId);
+      },
+    },
+    "@/lib/razorpay-signatures": signatures,
+    "@/models/Enquiry": { default: {} },
+    "@/models/Payment": { default: { findOne: async () => payment } },
+  });
+
+  const rawBody = JSON.stringify({
+    event: "qr_code.credited",
+    payload: {
+      qr_code: { entity: { id: "qr_123" } },
+      payment: { entity: { id: "pay_qr_456" } },
+    },
+  });
+  const signature = crypto.createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET).update(rawBody).digest("hex");
+  const first = await handler.POST(makeWebhookRequest(rawBody, signature, "evt_qr_1"));
+  const duplicate = await handler.POST(makeWebhookRequest(rawBody, signature, "evt_qr_1"));
+
+  assert.equal(first.status, 200);
   assert.equal(duplicate.status, 200);
   assert.equal(duplicate.body.duplicate, true);
   assert.equal(reconcileCalls, 1);

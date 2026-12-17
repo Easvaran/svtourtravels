@@ -65,6 +65,88 @@ export async function confirmCapturedPayment(
     throw new PaymentReconciliationError("The payment could not be reconciled.", 409);
   }
 
+  return finalizeCapturedPayment(paymentRecord._id.toString(), bookingReference, paymentId, webhookEventId, orderId);
+}
+
+export async function confirmCapturedQrPayment(
+  bookingReference: string,
+  qrCodeId: string,
+  paymentId: string,
+  webhookEventId?: string
+): Promise<ReconcileResult> {
+  await connectDB();
+  const paymentRecord = await Payment.findOne({ bookingReference, razorpayQrCodeId: qrCodeId });
+  if (!paymentRecord) throw new PaymentReconciliationError("Payment QR code was not found.", 404);
+  if (paymentRecord.razorpayPaymentId && paymentRecord.razorpayPaymentId !== paymentId) {
+    throw new PaymentReconciliationError("The payment does not match this QR code.", 409);
+  }
+
+  const razorpay = getRazorpayInstance();
+  const [remotePayment, remoteQrCode, qrPayments] = await Promise.all([
+    razorpay.payments.fetch(paymentId),
+    razorpay.qrCode.fetch(qrCodeId),
+    razorpay.qrCode.fetchAllPayments(qrCodeId),
+  ]);
+  const paymentBelongsToQr = qrPayments.items.some((payment) => (
+    payment.id === paymentId &&
+    payment.status === "captured" &&
+    payment.amount === paymentRecord.amountPaise &&
+    payment.currency === paymentRecord.currency
+  ));
+  if (
+    remoteQrCode.id !== qrCodeId ||
+    remoteQrCode.type !== "upi_qr" ||
+    remoteQrCode.fixed_amount !== true ||
+    remoteQrCode.payment_amount !== paymentRecord.amountPaise ||
+    remotePayment.id !== paymentId ||
+    remotePayment.status !== "captured" ||
+    remotePayment.captured !== true ||
+    remotePayment.method !== "upi" ||
+    remotePayment.amount !== paymentRecord.amountPaise ||
+    remotePayment.currency !== paymentRecord.currency ||
+    !paymentBelongsToQr
+  ) {
+    throw new PaymentReconciliationError("Razorpay has not confirmed the expected captured QR payment.", 409);
+  }
+
+  await Payment.updateOne(
+    {
+      _id: paymentRecord._id,
+      $or: [
+        { razorpayPaymentId: { $exists: false } },
+        { razorpayPaymentId: null },
+        { razorpayPaymentId: paymentId },
+      ],
+    },
+    {
+      $set: {
+        paymentStatus: "success",
+        razorpayPaymentId: paymentId,
+        capturedAt: new Date(),
+        failureReason: "",
+      },
+    }
+  );
+  return finalizeCapturedPayment(
+    paymentRecord._id.toString(),
+    bookingReference,
+    paymentId,
+    webhookEventId
+  );
+}
+
+async function finalizeCapturedPayment(
+  paymentRecordId: string,
+  bookingReference: string,
+  paymentId: string,
+  webhookEventId?: string,
+  orderId?: string
+): Promise<ReconcileResult> {
+  const refreshedPayment = await Payment.findById(paymentRecordId);
+  if (!refreshedPayment || refreshedPayment.razorpayPaymentId !== paymentId || refreshedPayment.paymentStatus !== "success") {
+    throw new PaymentReconciliationError("The payment could not be reconciled.", 409);
+  }
+
   const booking = await Enquiry.findOne({ bookingReference, recordType: "taxi_booking" });
   if (!booking) throw new PaymentReconciliationError("The taxi booking was not found.", 404);
   const successfulPayments = await Payment.aggregate([
@@ -91,7 +173,7 @@ export async function confirmCapturedPayment(
   }
   if (webhookEventId) {
     await Payment.updateOne(
-      { _id: paymentRecord._id },
+      { _id: refreshedPayment._id },
       { $addToSet: { webhookEventIds: webhookEventId } }
     );
   }

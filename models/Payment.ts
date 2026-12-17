@@ -29,6 +29,9 @@ const PaymentSchema = new Schema(
     capturedAt: { type: Date },
     failureReason: { type: String, default: "" },
     razorpayOrderId: { type: String },
+    razorpayQrCodeId: { type: String },
+    razorpayQrCodeCreationToken: { type: String },
+    razorpayQrCodeCreationStartedAt: { type: Date },
     razorpayPaymentId: { type: String },
     signatureVerifiedAt: { type: Date },
   },
@@ -37,6 +40,7 @@ const PaymentSchema = new Schema(
 
 PaymentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 PaymentSchema.index({ razorpayOrderId: 1 }, { unique: true, sparse: true });
+PaymentSchema.index({ razorpayQrCodeId: 1 }, { unique: true, sparse: true });
 PaymentSchema.index({ razorpayPaymentId: 1 }, { unique: true, sparse: true });
 PaymentSchema.index(
   { bookingReference: 1 },

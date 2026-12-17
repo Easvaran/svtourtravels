@@ -65,7 +65,7 @@ interface RazorpayOptions {
   description: string;
   image?: string;
   order_id: string;
-  prefill: { name: string; email: string; contact: string };
+  prefill: { name: string; email?: string; contact: string };
   theme: { color: string };
   config?: {
     display: {

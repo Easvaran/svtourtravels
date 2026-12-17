@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/mongodb";
-import { confirmCapturedPayment, PaymentReconciliationError } from "@/lib/payment-reconciliation";
+import {
+  confirmCapturedPayment,
+  confirmCapturedQrPayment,
+  PaymentReconciliationError,
+} from "@/lib/payment-reconciliation";
 import { verifyWebhookSignature } from "@/lib/razorpay-signatures";
 import Enquiry from "@/models/Enquiry";
 import Payment from "@/models/Payment";
@@ -32,10 +36,40 @@ export async function POST(request: Request) {
   const eventId = request.headers.get("x-razorpay-event-id") || "";
   try {
     await connectDB();
+    if (event.event === "qr_code.credited") {
+      const qrCodeEntity = getQrCodeEntity(event.payload);
+      const paymentEntity = getPaymentEntity(event.payload);
+      if (
+        !qrCodeEntity ||
+        typeof qrCodeEntity.id !== "string" ||
+        !paymentEntity ||
+        typeof paymentEntity.id !== "string"
+      ) {
+        return NextResponse.json({ error: "Webhook QR payment details are missing." }, { status: 400 });
+      }
+
+      const paymentRecord = await Payment.findOne({ razorpayQrCodeId: qrCodeEntity.id });
+      if (!paymentRecord) return NextResponse.json({ received: true });
+      if (eventId && paymentRecord.webhookEventIds.includes(eventId)) {
+        return NextResponse.json({ received: true, duplicate: true });
+      }
+
+      await confirmCapturedQrPayment(
+        paymentRecord.bookingReference,
+        qrCodeEntity.id,
+        paymentEntity.id,
+        eventId || undefined
+      );
+      return NextResponse.json({ received: true });
+    }
+
     if (event.event === "payment.captured" || event.event === "order.paid") {
       const paymentEntity = getPaymentEntity(event.payload);
-      if (!paymentEntity || typeof paymentEntity.id !== "string" || typeof paymentEntity.order_id !== "string") {
+      if (!paymentEntity || typeof paymentEntity.id !== "string") {
         return NextResponse.json({ error: "Webhook payment details are missing." }, { status: 400 });
+      }
+      if (typeof paymentEntity.order_id !== "string") {
+        return NextResponse.json({ received: true, ignored: true });
       }
 
       const paymentRecord = await Payment.findOne({ razorpayOrderId: paymentEntity.order_id });
@@ -112,4 +146,10 @@ function getPaymentEntity(payload: Record<string, unknown>) {
   const payment = payload.payment;
   if (!isRecord(payment) || !isRecord(payment.entity)) return null;
   return payment.entity;
+}
+
+function getQrCodeEntity(payload: Record<string, unknown>) {
+  const qrCode = payload.qr_code;
+  if (!isRecord(qrCode) || !isRecord(qrCode.entity)) return null;
+  return qrCode.entity;
 }
