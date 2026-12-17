@@ -121,6 +121,9 @@ const formatRupees = (value: number) =>
 const formatRate = (value: number) =>
   `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
+const isValidPaymentEmail = (value: string) =>
+  value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+
 function isPaymentBooking(value: unknown): value is PaymentBooking {
   if (!value || typeof value !== "object") return false;
   const booking = value as Partial<PaymentBooking>;
@@ -149,6 +152,8 @@ export default function PaymentPage() {
   const [processing, setProcessing] = useState(false);
   const [preparingPhonePeOrder, setPreparingPhonePeOrder] = useState(false);
   const [phonePeOrder, setPhonePeOrder] = useState<OrderResponse | null>(null);
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [showEmailInput, setShowEmailInput] = useState(false);
   const [error, setError] = useState("");
   const [selectedMethod, setSelectedMethod] = useState<PaymentChoiceId>("gpay");
   const idempotencyKey = useRef("");
@@ -186,7 +191,12 @@ export default function PaymentPage() {
           throw new Error(message);
         }
         if (!isPaymentBooking(payload)) throw new Error("The booking details are incomplete.");
-        if (active) setBooking(payload);
+        if (active) {
+          setBooking(payload);
+          const savedEmail = typeof payload.customer.email === "string" ? payload.customer.email.trim() : "";
+          setCustomerEmail(savedEmail);
+          setShowEmailInput(!isValidPaymentEmail(savedEmail));
+        }
       })
       .catch((cause: unknown) => {
         if (active) {
@@ -279,6 +289,12 @@ export default function PaymentPage() {
   const startCheckout = async () => {
     if (!booking || !reference || !accessToken) return;
     if (processingRef.current) return;
+    const paymentEmail = customerEmail.trim();
+    if (!isValidPaymentEmail(paymentEmail)) {
+      setShowEmailInput(true);
+      setError("Enter a valid email address before continuing to payment.");
+      return;
+    }
     if (!window.Razorpay || !scriptReady) {
       setError("Secure checkout is still loading. Please try again in a moment.");
       return;
@@ -330,7 +346,7 @@ export default function PaymentPage() {
             amount: phonePeOrder.amount,
             method: "upi",
             contact: booking.customer.phone,
-            email: booking.customer.email,
+            email: paymentEmail,
             order_id: phonePeOrder.id,
           },
           { app: "phonepe" }
@@ -371,7 +387,7 @@ export default function PaymentPage() {
         order_id: order.id,
         prefill: {
           name: booking.customer.name,
-          email: booking.customer.email,
+          email: paymentEmail,
           contact: booking.customer.phone,
         },
         theme: { color: "#0870b8" },
@@ -604,6 +620,40 @@ export default function PaymentPage() {
                   />
                 </div>
 
+                {showEmailInput && (
+                  <div className="mt-5">
+                    <label htmlFor="payment-customer-email" className="mb-2 block text-xs font-black text-slate-700">
+                      Email address <span className="font-semibold text-red-600">Required for payment</span>
+                    </label>
+                    <input
+                      id="payment-customer-email"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      maxLength={254}
+                      required
+                      value={customerEmail}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        setCustomerEmail(value);
+                        setError("");
+                        if (
+                          selectedMethod === "phonepe" &&
+                          isAndroidDevice &&
+                          isValidPaymentEmail(value.trim())
+                        ) {
+                          void preparePhonePeOrder();
+                        }
+                      }}
+                      placeholder="you@example.com"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-[#0870b8] focus:ring-2 focus:ring-[#0870b8]/20"
+                    />
+                    <p className="mt-1.5 text-[10px] leading-4 text-slate-500">
+                      We’ll send this email to Razorpay with your payment request.
+                    </p>
+                  </div>
+                )}
+
                 <fieldset className="mt-6">
                   <legend className="mb-3.5 text-xs font-black uppercase tracking-[0.14em] text-slate-600">Choose a payment method</legend>
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-2">
@@ -617,7 +667,13 @@ export default function PaymentPage() {
                           onClick={() => {
                             setSelectedMethod(id);
                             setError("");
-                            if (id === "phonepe" && isAndroidDevice) void preparePhonePeOrder();
+                            if (
+                              id === "phonepe" &&
+                              isAndroidDevice &&
+                              isValidPaymentEmail(customerEmail.trim())
+                            ) {
+                              void preparePhonePeOrder();
+                            }
                           }}
                           className={`group relative flex min-h-[96px] flex-col justify-between rounded-2xl border p-3.5 text-left transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] sm:min-h-[100px] ${
                             selected
