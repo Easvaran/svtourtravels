@@ -104,6 +104,14 @@ declare global {
   }
 }
 
+const RAZORPAY_UPI_INTENT_APPS = ["gpay", "phonepe", "paytm", "cred", "amazonpay", "bhim"] as const;
+
+const devPaymentLog = (event: string, details: Record<string, unknown>) => {
+  if (process.env.NODE_ENV === "development") {
+    console.log("[payment-flow]", event, details);
+  }
+};
+
 const paymentMethods: Array<{
   id: PaymentChoiceId;
   label: string;
@@ -167,6 +175,7 @@ export default function PaymentPage() {
   const [qrCode, setQrCode] = useState<QrCodeResponse | null>(null);
   const [creatingQrCode, setCreatingQrCode] = useState(false);
   const [closingQrCode, setClosingQrCode] = useState(false);
+  const [customerEmail, setCustomerEmail] = useState("");
   const [error, setError] = useState("");
   const [selectedMethod, setSelectedMethod] = useState<PaymentChoiceId>("gpay");
   const idempotencyKey = useRef("");
@@ -229,7 +238,9 @@ export default function PaymentPage() {
   const SelectedPaymentMethodIcon = selectedPaymentMethod.icon;
   const isMobileDevice =
     typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const phonePeIntentSelected = isMobileDevice && selectedMethod === "phonepe";
+  const isAndroidDevice =
+    typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+  const phonePeIntentSelected = isAndroidDevice && selectedMethod === "phonepe";
   const desktopPhonePeSelected = !isMobileDevice && selectedMethod === "phonepe";
 
   const createPaymentOrder = useCallback(async (): Promise<OrderResponse> => {
@@ -347,24 +358,39 @@ export default function PaymentPage() {
   };
 
   const launchPhonePeIntent = () => {
+    devPaymentLog("phonepe-launch-request", {
+      selectedMethod,
+      isAndroidDevice,
+      customCheckoutLoaded: intentScriptReady && Boolean(window.RazorpayCustom),
+      phonePeSupported: RAZORPAY_UPI_INTENT_APPS.includes("phonepe"),
+      supportedApps: [...RAZORPAY_UPI_INTENT_APPS],
+    });
+    if (!isAndroidDevice) {
+      devPaymentLog("phonepe-launch-blocked", { reason: "PhonePe Custom Checkout is Android-only" });
+      setError("PhonePe UPI Intent is available only on Android. Use the desktop QR or choose another method.");
+      return;
+    }
     if (!booking || !paymentOrder || processingRef.current) return;
     if (!intentScriptReady || !window.RazorpayCustom) {
+      devPaymentLog("phonepe-launch-blocked", { reason: "Razorpay Custom Checkout unavailable" });
       setError("PhonePe could not be opened because Razorpay UPI Intent is unavailable. Try again or choose another method.");
       return;
     }
 
+    const email = optionalPaymentEmail(booking.customer.email);
+
     processingRef.current = true;
     setProcessing(true);
     setError("");
-    const email = optionalPaymentEmail(booking.customer.email);
     try {
       const intentCheckout = new window.RazorpayCustom({ key: paymentOrder.key });
       intentCheckout.on("payment.success", (result) => {
-        clearIntentTimeout();
         void handlePaymentSuccess(result);
       });
       intentCheckout.on("payment.error", (result) => {
-        clearIntentTimeout();
+        devPaymentLog("phonepe-payment-error", {
+          description: result.error?.description || result.description || "Unknown PhonePe payment error",
+        });
         processingRef.current = false;
         setProcessing(false);
         setError(
@@ -373,24 +399,19 @@ export default function PaymentPage() {
             "PhonePe could not be opened or the payment was cancelled. Check that the app is installed and try again."
         );
       });
-      intentTimeout.current = setTimeout(() => {
-        intentTimeout.current = null;
-        processingRef.current = false;
-        setProcessing(false);
-        setError("PhonePe did not respond. Please try again or choose another payment method.");
-      }, 8000);
+      devPaymentLog("custom-createPayment-call", { app: "phonepe", orderId: paymentOrder.id, amount: paymentOrder.amount });
       intentCheckout.createPayment(
         {
           amount: paymentOrder.amount,
           method: "upi",
           contact: booking.customer.phone,
-          ...(email ? { email } : {}),
+          email,
           order_id: paymentOrder.id,
         },
         { app: "phonepe" }
       );
     } catch (cause) {
-      clearIntentTimeout();
+      devPaymentLog("phonepe-launch-error", { message: cause instanceof Error ? cause.message : String(cause) });
       processingRef.current = false;
       setProcessing(false);
       setError(
@@ -433,9 +454,14 @@ export default function PaymentPage() {
       void preparePaymentOrder();
       return;
     }
-    if (isMobileDevice) {
-      launchPhonePeIntent();
-    } else {
+    if (isAndroidDevice) {
+      devPaymentLog("phonepe-selected", {
+        selectedMethod: id,
+        action: "Waiting for explicit Pay button",
+        customCheckoutLoaded: intentScriptReady && Boolean(window.RazorpayCustom),
+        phonePeSupported: RAZORPAY_UPI_INTENT_APPS.includes("phonepe"),
+      });
+    } else if (!isMobileDevice) {
       void createDesktopQrCode();
     }
   };
@@ -443,7 +469,23 @@ export default function PaymentPage() {
   const startCheckout = async () => {
     if (!booking || !reference || !accessToken) return;
     if (processingRef.current) return;
-    if (selectedMethod === "phonepe") return;
+    devPaymentLog("pay-button-request", {
+      selectedMethod,
+      isAndroidDevice,
+      isMobileDevice,
+      customCheckoutLoaded: intentScriptReady && Boolean(window.RazorpayCustom),
+    });
+    if (selectedMethod === "phonepe") {
+      if (isAndroidDevice) {
+        launchPhonePeIntent();
+        return;
+      }
+      if (!isMobileDevice) {
+        devPaymentLog("phonepe-launch-blocked", { reason: "Desktop uses QR; standard checkout is not allowed" });
+        return;
+      }
+      // iPhone/iPad may use standard Razorpay checkout; Android never falls through here.
+    }
     if (!window.Razorpay || !scriptReady) {
       setError("Secure checkout is still loading. Please try again in a moment.");
       return;
@@ -509,6 +551,7 @@ export default function PaymentPage() {
         setProcessing(false);
         router.push(`/payment-failed?reference=${encodeURIComponent(reference)}`);
       });
+      devPaymentLog("standard-checkout-open", { selectedMethod, executed: true });
       checkout.open();
     } catch (cause) {
       idempotencyKey.current = "";
@@ -540,12 +583,16 @@ export default function PaymentPage() {
         src="https://checkout.razorpay.com/v1/razorpay.js"
         strategy="lazyOnload"
         onReady={() => {
-          // Both Razorpay scripts register on window.Razorpay; preserve the intent version before loading Standard Checkout.
           window.RazorpayCustom = window.Razorpay as unknown as RazorpayIntentConstructor;
+          devPaymentLog("custom-checkout-script-loaded", {
+            loaded: Boolean(window.RazorpayCustom),
+            phonePeSupported: RAZORPAY_UPI_INTENT_APPS.includes("phonepe"),
+          });
           setIntentScriptReady(true);
           setIntentScriptSettled(true);
         }}
         onError={() => {
+          devPaymentLog("custom-checkout-script-error", { reason: "Razorpay UPI Intent script failed to load" });
           setError("PhonePe UPI Intent could not be loaded. Choose another payment method or refresh the page.");
           setIntentScriptSettled(true);
         }}
@@ -554,7 +601,10 @@ export default function PaymentPage() {
         <Script
           src="https://checkout.razorpay.com/v1/checkout.js"
           strategy="lazyOnload"
-          onReady={() => setScriptReady(true)}
+          onReady={() => {
+            devPaymentLog("standard-checkout-script-loaded", { loaded: Boolean(window.Razorpay) });
+            setScriptReady(true);
+          }}
           onError={() => setError("Secure checkout could not be loaded. Check your connection and refresh this page.")}
         />
       )}
@@ -858,9 +908,9 @@ export default function PaymentPage() {
 
                 {error && <p role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 p-3 text-xs leading-5 text-red-700">{error}</p>}
 
-                {!phonePeIntentSelected && !desktopPhonePeSelected && <button
+                {!desktopPhonePeSelected && <button
                   type="button"
-                  disabled={processing || preparingPaymentOrder || alreadyPaid || payableAmount <= 0 || !scriptReady}
+                  disabled={processing || preparingPaymentOrder || alreadyPaid || payableAmount <= 0 || (phonePeIntentSelected ? !intentScriptReady : !scriptReady)}
                   onClick={startCheckout}
                   className="mt-5 hidden min-h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#0870b8] to-[#0d9488] px-4 py-3.5 text-sm font-black text-white shadow-[0_12px_28px_-14px_rgba(8,112,184,0.8)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55 lg:flex"
                 >
@@ -883,9 +933,9 @@ export default function PaymentPage() {
                   <p className="truncate text-lg font-black leading-6 tabular-nums text-[#0d2843]">{formatRupees(payableAmount)}</p>
                   <p className="truncate text-[10px] font-semibold text-slate-500">via {selectedPaymentMethod.label}</p>
                 </div>
-                {!phonePeIntentSelected && !desktopPhonePeSelected && <button
+                {!desktopPhonePeSelected && <button
                   type="button"
-                  disabled={processing || preparingPaymentOrder || alreadyPaid || payableAmount <= 0 || !scriptReady}
+                  disabled={processing || preparingPaymentOrder || alreadyPaid || payableAmount <= 0 || (phonePeIntentSelected ? !intentScriptReady : !scriptReady)}
                   onClick={startCheckout}
                   className="flex min-h-12 min-w-0 flex-[1.15] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0870b8] to-[#0d9488] px-3 py-3 text-xs font-black text-white shadow-lg shadow-blue-900/15 transition-all duration-200 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0870b8] disabled:cursor-not-allowed disabled:opacity-55"
                 >

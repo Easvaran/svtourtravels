@@ -37,6 +37,16 @@ test("admin API access is required for all admin and payment operations", () => 
   assert.equal(adminApiAuth.requiresAdminForApi("/api/razorpay/webhook", "POST"), false);
 });
 
+test("Android PhonePe remains on Custom Checkout and cannot fall through to standard checkout", () => {
+  const paymentPage = fs.readFileSync(path.join(__dirname, "..", "app/payment/page.tsx"), "utf8");
+  assert.match(paymentPage, /if \(isAndroidDevice\) \{\s*launchPhonePeIntent\(\);\s*return;/);
+  assert.match(paymentPage, /RazorpayCustom\.createPayment|intentCheckout\.createPayment/);
+  assert.match(paymentPage, /\{ app: "phonepe" \}/);
+  assert.match(paymentPage, /customCheckoutLoaded: intentScriptReady && Boolean\(window\.RazorpayCustom\)/);
+  assert.match(paymentPage, /standard-checkout-open/);
+  assert.doesNotMatch(paymentPage, /if \(isMobileDevice\) \{\s*launchPhonePeIntent\(\);/);
+});
+
 test("checkout signatures reject invalid signatures and bind both payment identifiers", () => {
   const secret = "test-key-secret";
   const signature = crypto.createHmac("sha256", secret).update("order_123|pay_456").digest("hex");
