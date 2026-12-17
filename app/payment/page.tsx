@@ -66,6 +66,39 @@ interface CheckoutResponse {
   razorpay_signature: string;
 }
 
+interface RazorpayIntentResponse {
+  paymentData: CheckoutResponse;
+}
+
+interface RazorpayIntentFailure {
+  error?: { description?: string };
+}
+
+interface RazorpayIntentInstance {
+  on(event: "payment.success", callback: (response: RazorpayIntentResponse) => void): void;
+  on(event: "payment.failure", callback: (response: RazorpayIntentFailure) => void): void;
+  createPayment: (
+    payment: {
+      amount: number;
+      method: "upi";
+      contact: string;
+      email: string;
+      order_id: string;
+    },
+    options: { app: "phonepe" }
+  ) => void;
+}
+
+interface RazorpayIntentConstructor {
+  new (options: { key: string }): RazorpayIntentInstance;
+}
+
+declare global {
+  interface Window {
+    RazorpayCustom?: RazorpayIntentConstructor;
+  }
+}
+
 const paymentMethods: Array<{
   id: PaymentChoiceId;
   label: string;
@@ -113,6 +146,7 @@ export default function PaymentPage() {
   const [booking, setBooking] = useState<PaymentBooking | null>(null);
   const [loadingBooking, setLoadingBooking] = useState(true);
   const [scriptReady, setScriptReady] = useState(false);
+  const [intentScriptSettled, setIntentScriptSettled] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
   const [selectedMethod, setSelectedMethod] = useState<PaymentChoiceId>("gpay");
@@ -171,6 +205,29 @@ export default function PaymentPage() {
   const selectedPaymentMethod = paymentMethods.find((method) => method.id === selectedMethod) ?? paymentMethods[0];
   const SelectedPaymentMethodIcon = selectedPaymentMethod.icon;
 
+  const handlePaymentSuccess = async (result: CheckoutResponse) => {
+    try {
+      const verification = await fetch("/api/razorpay/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bookingReference: reference,
+          accessToken,
+          razorpay_order_id: result.razorpay_order_id,
+          razorpay_payment_id: result.razorpay_payment_id,
+          razorpay_signature: result.razorpay_signature,
+        }),
+      });
+      const verificationResult = await verification.json();
+      if (!verification.ok || verificationResult.success !== true) {
+        toast.error("We’re checking your payment status securely.");
+      }
+    } catch {
+      toast.error("We’re checking your payment status securely.");
+    }
+    router.push(`/payment-success?reference=${encodeURIComponent(reference)}`);
+  };
+
   const startCheckout = async () => {
     if (!booking || !reference || !accessToken) return;
     if (!window.Razorpay || !scriptReady) {
@@ -203,6 +260,34 @@ export default function PaymentPage() {
 
       const preferredMethod = paymentMethods.find((method) => method.id === selectedMethod);
       if (!preferredMethod) throw new Error("Choose a payment method to continue.");
+
+      const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      if (selectedMethod === "phonepe" && isMobileDevice && window.RazorpayCustom) {
+        const intentCheckout = new window.RazorpayCustom({ key: order.key });
+        intentCheckout.on("payment.success", (result) => {
+          void handlePaymentSuccess(result.paymentData);
+        });
+        intentCheckout.on("payment.failure", (result) => {
+          setProcessing(false);
+          setError(result.error?.description || "PhonePe could not open. Check that the app is installed and try again.");
+        });
+        intentCheckout.createPayment(
+          {
+            amount: order.amount,
+            method: "upi",
+            contact: booking.customer.phone,
+            email: booking.customer.email,
+            order_id: order.id,
+          },
+          { app: "phonepe" }
+        );
+        return;
+      }
+
+      if (selectedMethod === "phonepe" && isMobileDevice) {
+        toast.error("Direct PhonePe launch is unavailable. Continuing with secure checkout.");
+      }
+
       const checkout = new RazorpayCheckout({
         key: order.key,
         amount: order.amount,
@@ -230,29 +315,7 @@ export default function PaymentPage() {
             preferences: { show_default_blocks: false },
           },
         },
-        handler: async (result) => {
-          try {
-            const verification = await fetch("/api/razorpay/verify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                bookingReference: reference,
-                accessToken,
-                razorpay_order_id: result.razorpay_order_id,
-                razorpay_payment_id: result.razorpay_payment_id,
-                razorpay_signature: result.razorpay_signature,
-              }),
-            });
-            const verificationResult = await verification.json();
-            if (!verification.ok || verificationResult.success !== true) {
-              toast.error("We’re checking your payment status securely.");
-            }
-            router.push(`/payment-success?reference=${encodeURIComponent(reference)}`);
-          } catch {
-            toast.error("We’re checking your payment status securely.");
-            router.push(`/payment-success?reference=${encodeURIComponent(reference)}`);
-          }
-        },
+        handler: handlePaymentSuccess,
         modal: { ondismiss: () => setProcessing(false) },
       });
       checkout.on("payment.failed", () => {
@@ -276,11 +339,23 @@ export default function PaymentPage() {
   return (
     <main className="min-h-screen bg-gradient-to-br from-[#edf5fb] via-[#f8fafc] to-[#eaf5f3] px-4 pb-32 pt-5 sm:px-6 sm:pb-32 sm:pt-8 lg:pb-10">
       <Script
-        src="https://checkout.razorpay.com/v1/checkout.js"
+        src="https://checkout.razorpay.com/v1/razorpay.js"
         strategy="lazyOnload"
-        onReady={() => setScriptReady(true)}
-        onError={() => setError("Secure checkout could not be loaded. Check your connection and refresh this page.")}
+        onReady={() => {
+          // Both Razorpay scripts register on window.Razorpay; preserve the intent version before loading Standard Checkout.
+          window.RazorpayCustom = window.Razorpay as unknown as RazorpayIntentConstructor;
+          setIntentScriptSettled(true);
+        }}
+        onError={() => setIntentScriptSettled(true)}
       />
+      {intentScriptSettled && (
+        <Script
+          src="https://checkout.razorpay.com/v1/checkout.js"
+          strategy="lazyOnload"
+          onReady={() => setScriptReady(true)}
+          onError={() => setError("Secure checkout could not be loaded. Check your connection and refresh this page.")}
+        />
+      )}
       <div className="mx-auto max-w-7xl">
         <header className="mb-8 flex items-center justify-between gap-4 sm:mb-10">
           <Link href="/" className="flex items-center gap-3 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0870b8]">
@@ -502,7 +577,7 @@ export default function PaymentPage() {
 
                 {selectedPaymentMethod.gatewayMethod === "upi" && (
                   <p className="mt-3 rounded-xl bg-blue-50/70 px-3.5 py-3 text-[10px] leading-5 text-slate-600">
-                    Razorpay securely presents the UPI apps available on your device. Complete app selection in its checkout.
+                    On supported phones, PhonePe opens directly when selected. Desktop UPI payments continue through secure Razorpay checkout.
                   </p>
                 )}
 
