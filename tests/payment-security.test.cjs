@@ -118,12 +118,16 @@ function createBookingRouteHarness({ connectError } = {}) {
     "@/lib/booking-pricing": pricingModule,
     "@/lib/booking-security": accessTokenModule,
     mongoose: { default: { isValidObjectId: () => true } },
-    "@/lib/google-routes": {
+    "@/lib/locationiq": {
+      geocodeLocation: async () => ({ placeId: "test", label: "Test", lat: 12.97, lng: 77.59 }),
+      LocationIQError: class LocationIQError extends Error {},
+    },
+    "@/lib/osrm-routes": {
       computeDrivingRoute: async () => {
         routeCalls += 1;
         return { distanceMeters: 129100, durationSeconds: 7200 };
       },
-      GoogleRoutesError: class GoogleRoutesError extends Error {},
+      OSRMRoutesError: class OSRMRoutesError extends Error {},
     },
     "@/models/Enquiry": { default: {
       findOne: async ({ clientRequestId }) => persistedBookings.get(clientRequestId) || null,

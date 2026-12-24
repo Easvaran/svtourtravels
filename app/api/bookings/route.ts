@@ -4,7 +4,8 @@ import mongoose from "mongoose";
 import connectDB from "@/lib/mongodb";
 import { calculateTaxiFare, normalizeE164Phone } from "@/lib/booking-pricing";
 import { createBookingAccessToken, hashBookingAccessToken, hasBookingAccess, isClientRequestId } from "@/lib/booking-security";
-import { computeDrivingRoute, GoogleRoutesError } from "@/lib/google-routes";
+import { geocodeLocation, LocationIQError } from "@/lib/locationiq";
+import { computeDrivingRoute, OSRMRoutesError } from "@/lib/osrm-routes";
 import Enquiry from "@/models/Enquiry";
 import Vehicle from "@/models/Vehicle";
 
@@ -27,10 +28,7 @@ const isValidTime = (value: string) => {
   return Boolean(match);
 };
 
-const getWaypoint = (placeId: unknown, address: unknown, latitude: unknown, longitude: unknown) => {
-  if (typeof placeId === "string" && placeId.length > 0 && placeId.length <= 200) {
-    return { placeId };
-  }
+const getWaypoint = (address: unknown, latitude: unknown, longitude: unknown) => {
   if (
     typeof latitude === "number" &&
     Number.isFinite(latitude) &&
@@ -47,6 +45,12 @@ const getWaypoint = (placeId: unknown, address: unknown, latitude: unknown, long
     return { address: address.trim() };
   }
   return null;
+};
+
+const resolveWaypoint = async (waypoint: { latLng: { latitude: number; longitude: number } } | { address: string }) => {
+  if ("latLng" in waypoint) return waypoint;
+  const suggestion = await geocodeLocation(waypoint.address);
+  return { latLng: { latitude: suggestion.lat, longitude: suggestion.lng } };
 };
 
 const getBaseFareValue = (value: unknown) => {
@@ -135,10 +139,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Enter valid international phone numbers." }, { status: 400 });
   }
 
-  const origin = getWaypoint(pickupPlaceId, pickupCity, pickupLatitude, pickupLongitude);
-  const destination = getWaypoint(dropPlaceId, dropCity, dropLatitude, dropLongitude);
+  const origin = getWaypoint(pickupCity, pickupLatitude, pickupLongitude);
+  const destination = getWaypoint(dropCity, dropLatitude, dropLongitude);
   if (!origin || !destination) {
     return NextResponse.json({ error: "Enter a valid pickup and destination." }, { status: 400 });
+  }
+  if (
+    "latLng" in origin &&
+    "latLng" in destination &&
+    origin.latLng &&
+    destination.latLng &&
+    Math.abs(origin.latLng.latitude - destination.latLng.latitude) <= 0.000001 &&
+    Math.abs(origin.latLng.longitude - destination.latLng.longitude) <= 0.000001
+  ) {
+    return NextResponse.json({ error: "Pickup and destination must be different locations." }, { status: 400 });
   }
 
   try {
@@ -166,7 +180,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The selected vehicle does not have enough seats." }, { status: 400 });
     }
 
-    const route = await computeDrivingRoute(origin, destination);
+    const [resolvedOrigin, resolvedDestination] = await Promise.all([
+      resolveWaypoint(origin),
+      resolveWaypoint(destination),
+    ]);
+    const route = await computeDrivingRoute(resolvedOrigin, resolvedDestination);
     const ratePerKm = getBaseFareValue(vehicle.oneWayPrice);
     const driverAllowance = getBaseFareValue(vehicle.oneWayBeta);
     const fare = calculateTaxiFare(route.distanceMeters, ratePerKm, driverAllowance);
@@ -224,8 +242,20 @@ export async function POST(request: Request) {
       bookingStatus: booking.bookingStatus,
     }, { status: 201 });
   } catch (error) {
-    if (error instanceof GoogleRoutesError) {
-      const status = error.httpStatus === 422 ? 422 : error.message === "Route calculation is not configured." ? 503 : 502;
+    if (error instanceof LocationIQError) {
+      const status = error.httpStatus === 422 ? 422 : error.message === "Location search is not configured." ? 503 : 502;
+      console.error("Taxi booking location lookup failed.", {
+        httpStatus: error.httpStatus,
+        accessDenied: error.accessDenied,
+      });
+      return NextResponse.json({ error: error.message }, { status });
+    }
+    if (error instanceof OSRMRoutesError) {
+      const status = error.httpStatus === 422
+        ? 422
+        : error.message === "Route calculation is not configured." || error.message.includes("public demo OSRM")
+          ? 503
+          : 502;
       console.error("Taxi booking route calculation failed.", {
         httpStatus: error.httpStatus,
         providerStatus: error.providerStatus,

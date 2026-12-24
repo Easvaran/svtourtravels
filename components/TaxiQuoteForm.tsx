@@ -10,36 +10,11 @@ import SafeImage from "./SafeImage";
 import PaymentSection from "@/components/booking/PaymentSection";
 import PaymentButton, { type TaxiBookingDraft } from "@/components/payment/PaymentButton";
 
-interface GooglePlace {
-  id?: string;
-  formattedAddress?: string;
-  displayName?: { text: string };
-  location?: { lat(): number; lng(): number };
-  fetchFields(options: { fields: string[] }): Promise<void>;
-}
-
-interface GooglePlacePrediction {
+interface LocationSuggestion {
   placeId: string;
-  text: { text: string };
-  toPlace(): GooglePlace;
-}
-
-interface GooglePlacesLibrary {
-  AutocompleteSuggestion: {
-    fetchAutocompleteSuggestions(request: {
-      input: string;
-      includedRegionCodes: string[];
-      language: string;
-      region: string;
-      sessionToken: object;
-    }): Promise<{ suggestions: Array<{ placePrediction?: GooglePlacePrediction }> }>;
-  };
-  AutocompleteSessionToken: new () => object;
-}
-
-interface GoogleMapsNamespace {
-  importLibrary?: (name: "places") => Promise<GooglePlacesLibrary>;
-  places?: GooglePlacesLibrary;
+  label: string;
+  lat: number;
+  lng: number;
 }
 
 interface SelectedLocation {
@@ -55,83 +30,20 @@ interface RouteResult {
   pairKey: string;
 }
 
-let placesLibraryPromise: Promise<GooglePlacesLibrary> | null = null;
-
-declare global {
-  interface Window {
-    google?: {
-      maps: GoogleMapsNamespace;
-    };
-    __svTourMapsApiLoaded?: () => void;
-  }
-}
-
-const loadPlacesLibrary = async (): Promise<GooglePlacesLibrary> => {
-  if (!process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY) {
-    throw new Error("Google Places is not configured.");
-  }
-
-  if (!placesLibraryPromise) {
-    placesLibraryPromise = new Promise<void>((resolve, reject) => {
-      const maps = window.google?.maps;
-      if (typeof maps?.importLibrary === "function" || maps?.places?.AutocompleteSuggestion) {
-        resolve();
-        return;
-      }
-
-      if (maps) {
-        reject(new Error("Google Maps loaded without Places Autocomplete. Check the browser key, Maps JavaScript API, Places API (New), billing, and referrer restrictions."));
-        return;
-      }
-
-      const existingScript = document.querySelector<HTMLScriptElement>("script[data-google-maps-places='true']");
-      if (existingScript) {
-        reject(new Error("Google Maps is already loading but has not initialized. Reload the page and check the browser key and API restrictions."));
-        return;
-      }
-
-      const script = document.createElement("script");
-      const params = new URLSearchParams({
-        key: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY!,
-        libraries: "places",
-        loading: "async",
-        callback: "__svTourMapsApiLoaded",
-        v: "weekly",
-      });
-      script.src = `https://maps.googleapis.com/maps/api/js?${params.toString()}`;
-      script.async = true;
-      script.defer = true;
-      script.dataset.googleMapsPlaces = "true";
-      window.__svTourMapsApiLoaded = () => {
-        delete window.__svTourMapsApiLoaded;
-        resolve();
-      };
-      script.addEventListener(
-        "error",
-        () => {
-          delete window.__svTourMapsApiLoaded;
-          reject(new Error("Google Maps could not be loaded. Check the browser key, Maps JavaScript API, billing, and referrer restrictions."));
-        },
-        { once: true }
-      );
-      document.head.appendChild(script);
-    }).then(async () => {
-      const maps = window.google?.maps;
-      if (typeof maps?.importLibrary === "function") {
-        return maps.importLibrary("places");
-      }
-      if (maps?.places?.AutocompleteSuggestion) {
-        return maps.places;
-      }
-      throw new Error("Google Maps loaded without Places Autocomplete. Check the browser key, Maps JavaScript API, Places API (New), billing, and referrer restrictions.");
-    }).catch((error: unknown) => {
-      placesLibraryPromise = null;
-      throw error;
-    });
-  }
-
-  return placesLibraryPromise;
+const fetchLocationSuggestions = async (query: string): Promise<LocationSuggestion[]> => {
+  const response = await fetch("/api/maps/autocomplete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Location search is unavailable.");
+  return Array.isArray(data.suggestions) ? data.suggestions : [];
 };
+
+const areSameLocation = (first: SelectedLocation, second: SelectedLocation) =>
+  Math.abs(first.lat - second.lat) <= 0.000001 &&
+  Math.abs(first.lng - second.lng) <= 0.000001;
 
 const getLocationKey = (location: SelectedLocation) =>
   `${location.placeId || "coordinates"}:${location.lat},${location.lng}`;
@@ -213,10 +125,9 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
   const [pickupPlace, setPickupPlace] = useState<SelectedLocation | null>(null);
   const [dropPlace, setDropPlace] = useState<SelectedLocation | null>(null);
   const [activeLocation, setActiveLocation] = useState<"pickup" | "drop" | null>(null);
-  const [suggestions, setSuggestions] = useState<GooglePlacePrediction[]>([]);
+  const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
-  const [mapsReady, setMapsReady] = useState(false);
-  const [mapsError, setMapsError] = useState("");
+  const [locationError, setLocationError] = useState("");
   const [isLocating, setIsLocating] = useState(false);
   const [routeStatus, setRouteStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [routeResult, setRouteResult] = useState<RouteResult | null>(null);
@@ -227,7 +138,6 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
   const inFlightRouteRequests = useRef(new Map<string, Promise<{ distanceMeters: number; durationSeconds: number }>>());
   const placeSelectionRequestId = useRef({ pickup: 0, drop: 0 });
   const geolocationRequestId = useRef(0);
-  const sessionTokens = useRef<{ pickup: object | null; drop: object | null }>({ pickup: null, drop: null });
   const selectedPlace = activeLocation === "pickup" ? pickupPlace : dropPlace;
   const activeLocationText = activeLocation === "pickup" ? formData.pickupCity : formData.dropCity;
   const currentPairKey = formData.pickupCity.trim() && formData.dropCity.trim()
@@ -250,25 +160,8 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
   const totalFare = distanceCharge + oneTimeAllowance;
 
   useEffect(() => {
-    let active = true;
-    loadPlacesLibrary()
-      .then(() => {
-        if (active) {
-          setMapsReady(true);
-          setMapsError("");
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) setMapsError(error instanceof Error ? error.message : "Google Places could not be loaded.");
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
     const requestId = ++autocompleteRequestId.current;
-    if (!activeLocation || selectedPlace || !mapsReady || activeLocationText.trim().length < 2) {
+    if (!activeLocation || selectedPlace || activeLocationText.trim().length < 2) {
       setSuggestions([]);
       setSuggestionsLoading(false);
       return;
@@ -279,32 +172,15 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
     const timer = window.setTimeout(async () => {
       setSuggestionsLoading(true);
       try {
-        const places = await loadPlacesLibrary();
-        const tokenKey = activeLocation;
-        const sessionToken = sessionTokens.current[tokenKey] ||
-          (sessionTokens.current[tokenKey] = new places.AutocompleteSessionToken());
-        const response = await places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
-          input: activeLocationText.trim(),
-          includedRegionCodes: ["in"],
-          language: "en",
-          region: "in",
-          sessionToken,
-        });
+        const suggestions = await fetchLocationSuggestions(activeLocationText.trim());
         if (requestId === autocompleteRequestId.current) {
-          setMapsError("");
-          setSuggestions(
-            response.suggestions
-              .map((suggestion) => suggestion.placePrediction)
-              .filter((prediction): prediction is GooglePlacePrediction => Boolean(prediction))
-          );
+          setLocationError("");
+          setSuggestions(suggestions);
         }
       } catch (error) {
         if (requestId === autocompleteRequestId.current) {
           setSuggestions([]);
-          const message = error instanceof Error ? error.message : "";
-          setMapsError(/PERMISSION_DENIED|REQUEST_DENIED|403|caller does not have permission/i.test(message)
-            ? "Google Places access was denied. You can still enter pickup and destination addresses manually. Check Places API (New), billing, and browser key restrictions."
-            : message || "Google Places is unavailable. You can still enter pickup and destination addresses manually.");
+          setLocationError(error instanceof Error ? error.message : "Location search is unavailable.");
         }
       } finally {
         if (requestId === autocompleteRequestId.current) setSuggestionsLoading(false);
@@ -315,24 +191,20 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       window.clearTimeout(timer);
       autocompleteRequestId.current += 1;
     };
-  }, [activeLocation, activeLocationText, mapsReady, selectedPlace]);
+  }, [activeLocation, activeLocationText, selectedPlace]);
 
   useEffect(() => {
     const requestId = ++routeRequestId.current;
-    const pickupValue = pickupPlace?.placeId
-      ? { placeId: pickupPlace.placeId }
-      : pickupPlace
-        ? { lat: pickupPlace.lat, lng: pickupPlace.lng }
-        : formData.pickupCity.trim().length >= 3
-          ? { address: formData.pickupCity.trim() }
-          : null;
-    const dropValue = dropPlace?.placeId
-      ? { placeId: dropPlace.placeId }
-      : dropPlace
-        ? { lat: dropPlace.lat, lng: dropPlace.lng }
-        : formData.dropCity.trim().length >= 3
-          ? { address: formData.dropCity.trim() }
-          : null;
+    const pickupValue = pickupPlace
+      ? { lat: pickupPlace.lat, lng: pickupPlace.lng }
+      : formData.pickupCity.trim().length >= 3
+        ? { address: formData.pickupCity.trim() }
+        : null;
+    const dropValue = dropPlace
+      ? { lat: dropPlace.lat, lng: dropPlace.lng }
+      : formData.dropCity.trim().length >= 3
+        ? { address: formData.dropCity.trim() }
+        : null;
     if (!pickupValue || !dropValue) {
       setRouteResult(null);
       setRouteStatus("idle");
@@ -379,7 +251,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
           !Number.isFinite(result.durationSeconds) ||
           result.durationSeconds < 0
         ) {
-          setRouteError("Google did not return a valid driving route.");
+          setRouteError("OSRM did not return a valid driving route.");
           setRouteStatus("error");
           return;
         }
@@ -444,7 +316,11 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       newErrors.returnDate = "Return date must be on or after the pickup date";
     }
     if (!formData.vehicleId) newErrors.vehicleId = "Please fill the details above first";
-    if (formData.pickupCity.trim().length >= 3 && formData.dropCity.trim().length >= 3 && !hasCurrentRoute) {
+    const duplicateText = formData.pickupCity.trim().toLowerCase() === formData.dropCity.trim().toLowerCase();
+    const duplicateCoordinates = pickupPlace && dropPlace && areSameLocation(pickupPlace, dropPlace);
+    if (duplicateText || duplicateCoordinates) {
+      newErrors.route = "Pickup and destination must be different locations";
+    } else if (formData.pickupCity.trim().length >= 3 && formData.dropCity.trim().length >= 3 && !hasCurrentRoute) {
       newErrors.route = routeStatus === "loading"
         ? "Wait for the driving route to finish calculating"
         : routeError || "A successful driving route is required for a quote";
@@ -479,50 +355,38 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
     }
   };
 
-  const selectPlace = async (field: "pickup" | "drop", prediction: GooglePlacePrediction) => {
+  const selectPlace = (field: "pickup" | "drop", prediction: LocationSuggestion) => {
     const requestId = ++placeSelectionRequestId.current[field];
     if (field === "pickup") {
       geolocationRequestId.current += 1;
       setIsLocating(false);
     }
-    try {
-      const place = prediction.toPlace();
-      await place.fetchFields({ fields: ["id", "formattedAddress", "displayName", "location"] });
-      if (requestId !== placeSelectionRequestId.current[field]) return;
-      const lat = place.location?.lat();
-      const lng = place.location?.lng();
-      if (
-        typeof lat !== "number" ||
-        typeof lng !== "number" ||
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng) ||
-        lat < -90 ||
-        lat > 90 ||
-        lng < -180 ||
-        lng > 180
-      ) {
-        throw new Error("Google did not return coordinates for that location. Please choose another suggestion.");
-      }
+    if (requestId !== placeSelectionRequestId.current[field]) return;
 
-      const label = place.formattedAddress || place.displayName?.text || prediction.text.text;
-      const selectedLocation = { placeId: place.id || prediction.placeId, label, lat, lng };
-      if (field === "pickup") {
-        setPickupPlace(selectedLocation);
-        setFormData((prev) => ({ ...prev, pickupCity: label }));
-      } else {
-        setDropPlace(selectedLocation);
-        setFormData((prev) => ({ ...prev, dropCity: label }));
-      }
-      sessionTokens.current[field] = null;
-      setActiveLocation(null);
-      setSuggestions([]);
-      setRouteResult(null);
-      setRouteError("");
-      setErrors((prev) => ({ ...prev, [`${field}City`]: "" }));
-    } catch (error) {
-      if (requestId !== placeSelectionRequestId.current[field]) return;
-      toast.error(error instanceof Error ? error.message : "Unable to select that location.");
+    const selectedLocation = {
+      placeId: prediction.placeId,
+      label: prediction.label,
+      lat: prediction.lat,
+      lng: prediction.lng,
+    };
+    const otherLocation = field === "pickup" ? dropPlace : pickupPlace;
+    if (otherLocation && areSameLocation(selectedLocation, otherLocation)) {
+      toast.error("Pickup and destination must be different locations.");
+      return;
     }
+
+    if (field === "pickup") {
+      setPickupPlace(selectedLocation);
+      setFormData((prev) => ({ ...prev, pickupCity: selectedLocation.label }));
+    } else {
+      setDropPlace(selectedLocation);
+      setFormData((prev) => ({ ...prev, dropCity: selectedLocation.label }));
+    }
+    setActiveLocation(null);
+    setSuggestions([]);
+    setRouteResult(null);
+    setRouteError("");
+    setErrors((prev) => ({ ...prev, [`${field}City`]: "", route: "" }));
   };
 
   const useCurrentLocation = () => {
@@ -545,6 +409,10 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
         }
 
         const currentLocation = { placeId: null, label: "Current location", lat, lng };
+        if (dropPlace && areSameLocation(currentLocation, dropPlace)) {
+          toast.error("Pickup and destination must be different locations.");
+          return;
+        }
         setPickupPlace(currentLocation);
         setFormData((prev) => ({ ...prev, pickupCity: currentLocation.label }));
         setActiveLocation(null);
@@ -579,7 +447,6 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       pickupCity: prev.dropCity,
       dropCity: prev.pickupCity,
     }));
-    sessionTokens.current = { pickup: null, drop: null };
     setRouteResult(null);
     setRouteError("");
     setErrors((prev) => ({ ...prev, pickupCity: "", dropCity: "", route: "" }));
@@ -743,7 +610,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                     placeholder="Pickup City"
                     className={inputClasses("pickupCity")}
                   />
-                  {activeLocation === "pickup" && (suggestionsLoading || suggestions.length > 0 || mapsError) && (
+                  {activeLocation === "pickup" && (suggestionsLoading || suggestions.length > 0 || locationError) && (
                     <div
                       id="pickup-location-suggestions"
                       role="listbox"
@@ -760,11 +627,11 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                           onClick={() => selectPlace("pickup", prediction)}
                           className="block w-full px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-emerald-50"
                         >
-                          {prediction.text.text}
+                          {prediction.label}
                         </button>
                       ))}
-                      {mapsError && (
-                        <div className="px-3 py-2 text-xs font-medium text-red-600">{mapsError}</div>
+                      {locationError && (
+                        <div className="px-3 py-2 text-xs font-medium text-red-600">{locationError}</div>
                       )}
                     </div>
                   )}
@@ -792,7 +659,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                     placeholder="Drop City"
                     className={inputClasses("dropCity")}
                   />
-                  {activeLocation === "drop" && (suggestionsLoading || suggestions.length > 0 || mapsError) && (
+                  {activeLocation === "drop" && (suggestionsLoading || suggestions.length > 0 || locationError) && (
                     <div
                       id="drop-location-suggestions"
                       role="listbox"
@@ -809,11 +676,11 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                           onClick={() => selectPlace("drop", prediction)}
                           className="block w-full px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-emerald-50"
                         >
-                          {prediction.text.text}
+                          {prediction.label}
                         </button>
                       ))}
-                      {mapsError && (
-                        <div className="px-3 py-2 text-xs font-medium text-red-600">{mapsError}</div>
+                      {locationError && (
+                        <div className="px-3 py-2 text-xs font-medium text-red-600">{locationError}</div>
                       )}
                     </div>
                   )}
@@ -839,7 +706,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
               routeStatus === "error" ? "border-red-200 bg-red-50 text-red-700" : "border-gray-100 bg-gray-50 text-gray-600"
             )}>
               {routeStatus === "loading" ? (
-                <span className="inline-flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Calculating Google driving route...</span>
+                <span className="inline-flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Calculating driving route...</span>
               ) : hasCurrentRoute && routeResult ? (
                 <span>Driving route: {actualDistanceKm.toFixed(1)} km · {formatDuration(routeResult.durationSeconds)} estimated</span>
               ) : routeStatus === "error" ? (
@@ -1268,7 +1135,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                 <span className="font-black text-gray-900">{distance} Km</span>
               </div>
               <div className="flex justify-between items-center py-1 border-b border-emerald-200">
-                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Google Driving Route</span>
+                <span className="text-gray-600 font-bold uppercase tracking-wide text-[11px]">Driving Route</span>
                 <span className="font-black text-gray-900">{actualDistanceKm.toFixed(1)} Km · {routeResult ? formatDuration(routeResult.durationSeconds) : ""}</span>
               </div>
               <div className="flex justify-between items-center pt-2">
