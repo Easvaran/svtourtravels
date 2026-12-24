@@ -27,6 +27,9 @@ export class OSRMRoutesError extends Error {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
+const isPublicOSRMEndpoint = (hostname: string) =>
+  hostname === "router.project-osrm.org";
+
 const sanitizeProviderResponse = (value: string) => {
   const normalized = value.replace(/\s+/g, " ").trim();
   if (!normalized) return undefined;
@@ -62,9 +65,6 @@ const getRoutingUrl = () => {
   if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
     throw new OSRMRoutesError("The OSRM routing URL must use HTTPS.");
   }
-  if (url.hostname === "router.project-osrm.org" || url.hostname === "demo.project-osrm.org") {
-    throw new OSRMRoutesError("The public demo OSRM server is not configured for production use.");
-  }
 
   const routePath = "/route/v1/driving";
   url.pathname = url.pathname.replace(/\/+$/, "");
@@ -89,10 +89,11 @@ export async function computeDrivingRoute(origin: RouteWaypoint, destination: Ro
   url.searchParams.set("steps", "false");
 
   const apiKey = process.env.OSRM_API_KEY?.trim();
+  const useAuthentication = !isPublicOSRMEndpoint(url.hostname) && Boolean(apiKey);
   let response: Response;
   try {
     response = await fetch(url.toString(), {
-      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+      headers: useAuthentication ? { Authorization: `Bearer ${apiKey}` } : undefined,
       cache: "no-store",
     });
   } catch (error) {

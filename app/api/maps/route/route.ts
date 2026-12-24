@@ -100,7 +100,7 @@ export async function POST(request: Request) {
       );
     }
     if (error instanceof OSRMRoutesError) {
-      if (error.message === "Route calculation is not configured." || error.message.includes("public demo OSRM")) {
+      if (error.message === "Route calculation is not configured.") {
         return NextResponse.json({ error: error.message }, { status: 503 });
       }
       const message = error.accessDenied
