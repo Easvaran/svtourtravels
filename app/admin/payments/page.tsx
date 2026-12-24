@@ -85,7 +85,7 @@ export default function AdminPaymentsPage() {
               <stat.icon size={28} />
             </div>
             <div>
-              <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">{stat.label}</p>
+              <p className="text-[10px] font-black text-gray-600 uppercase tracking-widest mb-1">{stat.label}</p>
               <p className="text-2xl font-black text-gray-900">{stat.value}</p>
             </div>
           </motion.div>
@@ -99,7 +99,7 @@ export default function AdminPaymentsPage() {
           <input 
             type="text" 
             placeholder="Search by customer name or phone..."
-            className="w-full bg-gray-50 border-2 border-transparent rounded-2xl py-4 pl-12 pr-6 focus:border-primary/10 focus:bg-white outline-none transition-all font-bold text-gray-900"
+            className="w-full bg-gray-50 border-2 border-transparent rounded-2xl py-4 pl-12 pr-6 placeholder:text-gray-500 focus:border-primary/10 focus:bg-white outline-none transition-all font-bold text-gray-900"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />

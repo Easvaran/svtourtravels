@@ -1,8 +1,13 @@
 import connectDB from "@/lib/mongodb";
 import { getWhatsAppRetryCutoff, isWhatsAppRetryable } from "@/lib/whatsapp-retry";
 import Enquiry from "@/models/Enquiry";
+import Payment from "@/models/Payment";
 
 const isE164 = (value: string) => /^\+[1-9]\d{7,14}$/.test(value);
+
+type PaymentNotificationStatus = "SUCCESS" | "FAILED";
+type PaymentNotificationRecipient = "customer" | "owner";
+type DeliveryStatus = "sending" | "sent" | "delivered" | "read" | "failed";
 
 export async function sendTaxiBookingConfirmation(
   bookingId: string,
@@ -145,6 +150,274 @@ export async function sendTaxiBookingConfirmation(
     });
     return { status: "sending" as const };
   }
+}
+
+export async function sendTaxiPaymentNotifications(
+  paymentRecordId: string,
+  razorpayPaymentId: string,
+  paymentStatus: PaymentNotificationStatus,
+  options: { retryFailed?: boolean } = {}
+) {
+  await connectDB();
+  const payment = await Payment.findById(paymentRecordId);
+  if (!payment || !payment.bookingReference) throw new Error("Payment record was not found.");
+  const booking = await Enquiry.findOne({
+    bookingReference: payment.bookingReference,
+    recordType: "taxi_booking",
+  });
+  if (!booking) throw new Error("Taxi booking was not found for the payment.");
+  if (
+    !booking.name?.trim() ||
+    !booking.phone?.trim() ||
+    !booking.bookingReference?.trim() ||
+    !booking.pickupCity?.trim() ||
+    !booking.dropCity?.trim() ||
+    !booking.travelDate?.trim() ||
+    !booking.time?.trim() ||
+    !booking.vehicleName?.trim() ||
+    !Number.isFinite(Number(booking.totalAmount)) ||
+    Number(booking.totalAmount) < 0
+  ) {
+    throw new Error("Required customer or booking details are missing for WhatsApp notification.");
+  }
+
+  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const templateName = paymentStatus === "SUCCESS"
+    ? process.env.WHATSAPP_PAYMENT_SUCCESS_TEMPLATE_NAME
+    : process.env.WHATSAPP_PAYMENT_FAILED_TEMPLATE_NAME;
+  const ownerNumber = process.env.WHATSAPP_OWNER_NUMBER?.trim() || "";
+  const language = process.env.WHATSAPP_TEMPLATE_LANGUAGE || "en";
+  if (!accessToken || !phoneNumberId || !templateName) {
+    throw new Error("WhatsApp payment notifications are not configured.");
+  }
+  if (!razorpayPaymentId) throw new Error("Razorpay payment ID is required for WhatsApp notifications.");
+
+  const recipients: Array<{ recipient: PaymentNotificationRecipient; phoneNumber: string }> = [];
+  if (isE164(ownerNumber)) recipients.push({ recipient: "owner", phoneNumber: ownerNumber });
+  if (booking.whatsappConsent) {
+    recipients.push({
+      recipient: "customer",
+      phoneNumber: typeof booking.whatsappNumber === "string" && booking.whatsappNumber.trim()
+        ? booking.whatsappNumber.trim()
+        : booking.phone,
+    });
+  }
+
+  const results: Array<{ recipient: PaymentNotificationRecipient; status: string }> = [];
+  const amountInRupees = Number(payment.amountPaise) / 100;
+  if (!Number.isFinite(amountInRupees) || amountInRupees < 0) {
+    throw new Error("The payment amount is invalid for WhatsApp notification.");
+  }
+  const amount = `INR ${amountInRupees.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+  const parameterValues = paymentStatus === "SUCCESS"
+    ? [booking.name, amount, booking.bookingReference, razorpayPaymentId]
+    : [booking.name, amount, booking.bookingReference];
+  const parameters = parameterValues.map((text) => ({ type: "text", text: String(text) }));
+
+  for (const target of recipients) {
+    const claimed = await claimPaymentNotification(
+      paymentRecordId,
+      razorpayPaymentId,
+      target.recipient,
+      target.phoneNumber,
+      options.retryFailed === true
+    );
+    if (!claimed) {
+      results.push({ recipient: target.recipient, status: "already_processed" });
+      continue;
+    }
+
+    const attemptedAt = new Date();
+    if (target.recipient === "customer") {
+      await Enquiry.updateOne(
+        { _id: booking._id },
+        {
+          $set: {
+            whatsappStatus: "sending",
+            whatsappMessageId: "",
+            whatsappLastAttemptAt: attemptedAt,
+            whatsappLastError: "",
+          },
+          $inc: { whatsappAttemptCount: 1 },
+        }
+      );
+    }
+
+    if (!isE164(target.phoneNumber)) {
+      await updatePaymentNotification(
+        paymentRecordId,
+        razorpayPaymentId,
+        target.recipient,
+        "failed",
+        "",
+        "Invalid WhatsApp number."
+      );
+      if (target.recipient === "customer") {
+        await updateCustomerWhatsAppStatus(booking._id, "failed", "", "Invalid WhatsApp number.");
+      }
+      results.push({ recipient: target.recipient, status: "failed" });
+      continue;
+    }
+
+    try {
+      const response = await fetch(
+        `https://graph.facebook.com/v23.0/${encodeURIComponent(phoneNumberId)}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            to: target.phoneNumber.replace(/^\+/, ""),
+            type: "template",
+            template: {
+              name: templateName,
+              language: { code: language },
+              components: [{
+                type: "body",
+                parameters,
+              }],
+            },
+          }),
+          signal: AbortSignal.timeout(20_000),
+          cache: "no-store",
+        }
+      );
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const errorCode = getWhatsAppErrorCode(payload);
+        const status: DeliveryStatus = response.status >= 500 ? "sending" : "failed";
+        const message = errorCode
+          ? `WhatsApp API error ${errorCode}.`
+          : `WhatsApp API returned ${response.status}.`;
+        await updatePaymentNotification(paymentRecordId, razorpayPaymentId, target.recipient, status, "", message);
+        if (target.recipient === "customer") {
+          await updateCustomerWhatsAppStatus(booking._id, status, "", message);
+        }
+        results.push({ recipient: target.recipient, status });
+        continue;
+      }
+
+      const messageId = getWhatsAppMessageId(payload);
+      const status: DeliveryStatus = messageId ? "sent" : "sending";
+      const message = messageId ? "" : "Delivery result is unknown; verify WhatsApp status before retrying.";
+      await updatePaymentNotification(paymentRecordId, razorpayPaymentId, target.recipient, status, messageId, message);
+      if (target.recipient === "customer") {
+        await updateCustomerWhatsAppStatus(booking._id, status, messageId, message);
+      }
+      results.push({ recipient: target.recipient, status });
+    } catch (error) {
+      const message = "Delivery result is unknown; verify WhatsApp status before retrying.";
+      await updatePaymentNotification(paymentRecordId, razorpayPaymentId, target.recipient, "sending", "", message);
+      if (target.recipient === "customer") {
+        await updateCustomerWhatsAppStatus(booking._id, "sending", "", message);
+      }
+      console.error("WhatsApp payment notification request failed.", {
+        name: error instanceof Error ? error.name : "UnknownError",
+      });
+      results.push({ recipient: target.recipient, status: "sending" });
+    }
+  }
+
+  if (results.some((result) => result.status === "failed")) {
+    throw new Error("One or more WhatsApp payment notifications failed.");
+  }
+  return results;
+}
+
+async function claimPaymentNotification(
+  paymentRecordId: string,
+  paymentId: string,
+  recipient: PaymentNotificationRecipient,
+  phoneNumber: string,
+  retryFailed: boolean
+) {
+  if (retryFailed) {
+    const retry = await Payment.updateOne(
+      {
+        _id: paymentRecordId,
+        whatsappNotifications: { $elemMatch: { paymentId, recipient, status: "failed" } },
+      },
+      {
+        $set: {
+          "whatsappNotifications.$.phoneNumber": phoneNumber,
+          "whatsappNotifications.$.status": "sending",
+          "whatsappNotifications.$.messageId": "",
+          "whatsappNotifications.$.lastError": "",
+          "whatsappNotifications.$.attemptedAt": new Date(),
+        },
+      }
+    );
+    if (retry.modifiedCount > 0) return true;
+  }
+
+  const claim = await Payment.updateOne(
+    {
+      _id: paymentRecordId,
+      whatsappNotifications: { $not: { $elemMatch: { paymentId, recipient } } },
+    },
+    {
+      $push: {
+        whatsappNotifications: {
+          paymentId,
+          recipient,
+          phoneNumber,
+          status: "sending",
+          messageId: "",
+          lastError: "",
+          attemptedAt: new Date(),
+        },
+      },
+    }
+  );
+  return claim.modifiedCount > 0;
+}
+
+async function updatePaymentNotification(
+  paymentRecordId: string,
+  paymentId: string,
+  recipient: PaymentNotificationRecipient,
+  status: DeliveryStatus,
+  messageId: string,
+  lastError: string
+) {
+  await Payment.updateOne(
+    {
+      _id: paymentRecordId,
+      whatsappNotifications: { $elemMatch: { paymentId, recipient } },
+    },
+    {
+      $set: {
+        "whatsappNotifications.$.status": status,
+        "whatsappNotifications.$.messageId": messageId,
+        "whatsappNotifications.$.lastError": lastError,
+      },
+    }
+  );
+}
+
+async function updateCustomerWhatsAppStatus(
+  bookingId: unknown,
+  status: DeliveryStatus,
+  messageId: string,
+  lastError: string
+) {
+  await Enquiry.updateOne(
+    { _id: bookingId },
+    {
+      $set: {
+        whatsappStatus: status,
+        whatsappMessageId: messageId,
+        whatsappLastError: lastError,
+      },
+    }
+  );
 }
 
 function getWhatsAppMessageId(payload: unknown) {

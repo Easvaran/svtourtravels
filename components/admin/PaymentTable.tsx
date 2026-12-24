@@ -63,11 +63,11 @@ export default function PaymentTable({ payments, onDelete, onEdit }: PaymentTabl
       <table className="w-full border-separate border-spacing-y-4">
         <thead>
           <tr className="text-left">
-            <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest">Customer</th>
-            <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest">Trip Details</th>
-            <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest">Payment Info</th>
-            <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest">Status</th>
-            <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest text-right">Actions</th>
+            <th className="px-6 py-4 text-[10px] font-black text-gray-600 uppercase tracking-widest">Customer</th>
+            <th className="px-6 py-4 text-[10px] font-black text-gray-600 uppercase tracking-widest">Trip Details</th>
+            <th className="px-6 py-4 text-[10px] font-black text-gray-600 uppercase tracking-widest">Payment Info</th>
+            <th className="px-6 py-4 text-[10px] font-black text-gray-600 uppercase tracking-widest">Status</th>
+            <th className="px-6 py-4 text-[10px] font-black text-gray-600 uppercase tracking-widest text-right">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -89,7 +89,7 @@ export default function PaymentTable({ payments, onDelete, onEdit }: PaymentTabl
                     </div>
                     <div>
                       <p className="font-black text-gray-900 leading-none mb-1">{payment.customerName}</p>
-                      <a href={`tel:${payment.phone}`} className="text-xs font-bold text-gray-400 hover:text-primary transition-colors flex items-center gap-1">
+                      <a href={`tel:${payment.phone}`} className="text-xs font-bold text-gray-600 hover:text-primary transition-colors flex items-center gap-1">
                         <Phone size={10} />
                         {payment.phone}
                       </a>
@@ -104,7 +104,7 @@ export default function PaymentTable({ payments, onDelete, onEdit }: PaymentTabl
                       <MapPin size={14} className="text-primary" />
                       {payment.tourName}
                     </p>
-                    <div className="flex items-center gap-3 text-[10px] font-bold text-gray-400 uppercase tracking-widest">
+                    <div className="flex items-center gap-3 text-[10px] font-bold text-gray-600 uppercase tracking-widest">
                       <span className="flex items-center gap-1"><Calendar size={12} /> {payment.travelDate}</span>
                       <span className="flex items-center gap-1"><CreditCard size={12} /> {payment.paymentType}</span>
                     </div>
@@ -115,7 +115,7 @@ export default function PaymentTable({ payments, onDelete, onEdit }: PaymentTabl
                 <td className="px-6 py-6">
                   <div className="space-y-1">
                     <p className="text-sm font-black text-gray-900">₹{payment.paidAmount?.toLocaleString()}</p>
-                    <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
+                    <p className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">
                       Balance: <span className="text-red-500">₹{payment.remainingAmount?.toLocaleString()}</span>
                     </p>
                   </div>
@@ -142,7 +142,7 @@ export default function PaymentTable({ payments, onDelete, onEdit }: PaymentTabl
                   <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button 
                       onClick={() => onEdit(payment)}
-                      className="p-3 bg-gray-50 hover:bg-blue-50 text-gray-400 hover:text-primary rounded-xl transition-all"
+                      className="p-3 bg-gray-50 hover:bg-blue-50 text-gray-600 hover:text-primary rounded-xl transition-all"
                       title="Edit Payment"
                     >
                       <Edit size={18} />
@@ -150,7 +150,7 @@ export default function PaymentTable({ payments, onDelete, onEdit }: PaymentTabl
                     <button 
                       disabled={deletingId === payment._id}
                       onClick={() => handleDeleteClick(payment._id)}
-                      className="p-3 bg-gray-50 hover:bg-red-50 text-gray-400 hover:text-red-500 rounded-xl transition-all"
+                      className="p-3 bg-gray-50 hover:bg-red-50 text-gray-600 hover:text-red-500 rounded-xl transition-all"
                       title="Delete Record"
                     >
                       {deletingId === payment._id ? <Clock className="animate-spin" size={18} /> : <Trash2 size={18} />}

@@ -246,6 +246,7 @@ test("duplicate Razorpay capture webhooks reconcile only once", async (t) => {
       },
     },
     "@/lib/razorpay-signatures": signatures,
+    "@/lib/whatsapp": { sendTaxiPaymentNotifications: async () => [] },
     "@/models/Enquiry": { default: {} },
     "@/models/Payment": { default: { findOne: async () => payment } },
   });
@@ -291,6 +292,7 @@ test("Razorpay QR credit webhooks reconcile the captured QR payment", async (t) 
       },
     },
     "@/lib/razorpay-signatures": signatures,
+    "@/lib/whatsapp": { sendTaxiPaymentNotifications: async () => [] },
     "@/models/Enquiry": { default: {} },
     "@/models/Payment": { default: { findOne: async () => payment } },
   });
@@ -375,6 +377,7 @@ test("WhatsApp delivery failures remain retryable without resending after succes
       },
       findById: async () => booking,
     } },
+    "@/models/Payment": { default: {} },
   });
 
   const failed = await sender.sendTaxiBookingConfirmation("507f1f77bcf86cd799439012");

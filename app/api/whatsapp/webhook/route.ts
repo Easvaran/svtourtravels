@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/mongodb";
 import Enquiry from "@/models/Enquiry";
+import Payment from "@/models/Payment";
 
 export const runtime = "nodejs";
 
@@ -54,6 +55,16 @@ export async function POST(request: Request) {
             whatsappLastError: lastError,
           },
         }
+      );
+      await Payment.updateMany(
+        { "whatsappNotifications.messageId": update.messageId },
+        {
+          $set: {
+            "whatsappNotifications.$[notification].status": update.status,
+            "whatsappNotifications.$[notification].lastError": lastError,
+          },
+        },
+        { arrayFilters: [{ "notification.messageId": update.messageId }] }
       );
     }
     return NextResponse.json({ received: true });

@@ -17,21 +17,21 @@ import { useSettings } from "@/lib/SettingsContext";
 
 const Footer = () => {
   const { settings } = useSettings();
-  const [tours, setTours] = useState<any[]>([]);
+  const [popularRoutes, setPopularRoutes] = useState<any[]>([]);
 
   useEffect(() => {
-    const fetchTours = async () => {
+    const fetchPopularRoutes = async () => {
       try {
-        const res = await fetch("/api/tours");
+        const res = await fetch("/api/popular-routes");
         const data = await res.json();
         if (Array.isArray(data)) {
-          setTours(data.filter((t: any) => t.status === "active").slice(0, 4));
+          setPopularRoutes(data.filter((route: any) => route.status === "active").slice(0, 4));
         }
       } catch (error) {
-        console.error("Failed to fetch tours for footer:", error);
+        console.error("Failed to fetch popular routes for footer:", error);
       }
     };
-    fetchTours();
+    fetchPopularRoutes();
   }, []);
 
   return (
@@ -90,23 +90,20 @@ const Footer = () => {
         <div>
           <h3 className="text-white font-bold text-lg mb-8 uppercase tracking-widest border-b border-[#00bcd4]/30 pb-2 inline-block">Popular Routes</h3>
           <ul className="space-y-4 font-medium">
-            {tours.length > 0 ? (
-              tours.map((tour) => (
-                <li key={tour._id}>
+            {popularRoutes.length > 0 ? (
+              popularRoutes.map((route) => (
+                <li key={route._id}>
                   <Link 
                     href="/tours" 
                     className="text-gray-300 hover:text-[#00bcd4] transition-colors flex items-center group"
                   >
                     <ChevronRight size={14} className="mr-2 text-[#00bcd4]" /> 
-                    {tour.from} → {tour.to}
+                    {route.from} → {route.to}
                   </Link>
                 </li>
               ))
             ) : (
-              <>
-                <li><Link href="/tours" className="text-gray-300 hover:text-[#00bcd4] transition-colors flex items-center group"><ChevronRight size={14} className="mr-2 text-[#00bcd4]" /> Ooty → Bangalore</Link></li>
-                <li><Link href="/tours" className="text-gray-300 hover:text-[#00bcd4] transition-colors flex items-center group"><ChevronRight size={14} className="mr-2 text-[#00bcd4]" /> Chennai → Madurai</Link></li>
-              </>
+              <li className="text-gray-400 text-sm">No popular routes available.</li>
             )}
           </ul>
         </div>

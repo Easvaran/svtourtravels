@@ -2,7 +2,7 @@ import connectDB from "@/lib/mongodb";
 import { getRazorpayInstance } from "@/lib/razorpay";
 import Enquiry from "@/models/Enquiry";
 import Payment from "@/models/Payment";
-import { sendTaxiBookingConfirmation } from "@/lib/whatsapp";
+import { sendTaxiPaymentNotifications } from "@/lib/whatsapp";
 
 type ReconcileResult = {
   bookingReference: string;
@@ -30,6 +30,7 @@ export async function confirmCapturedPayment(
     razorpay.orders.fetch(orderId),
   ]);
   if (
+    remotePayment.id !== paymentId ||
     remotePayment.order_id !== orderId ||
     remotePayment.status !== "captured" ||
     remotePayment.amount !== paymentRecord.amountPaise ||
@@ -162,14 +163,19 @@ async function finalizeCapturedPayment(
   booking.razorpayPaymentId = paymentId;
   await booking.save();
 
-  if (booking.whatsappConsent && !["sent", "delivered", "read"].includes(booking.whatsappStatus)) {
-    try {
-      await sendTaxiBookingConfirmation(booking._id.toString());
-    } catch (error) {
-      console.error("Payment verified; WhatsApp confirmation remains pending.", {
-        name: error instanceof Error ? error.name : "UnknownError",
-      });
+  try {
+    const notifications = await sendTaxiPaymentNotifications(
+      paymentRecordId,
+      paymentId,
+      "SUCCESS"
+    );
+    if (notifications.some((notification) => notification.status === "sending")) {
+      console.warn("Payment verified; WhatsApp delivery status remains unknown.");
     }
+  } catch (error) {
+    console.error("Payment verified; WhatsApp payment notifications could not all be sent.", {
+      name: error instanceof Error ? error.name : "UnknownError",
+    });
   }
   if (webhookEventId) {
     await Payment.updateOne(

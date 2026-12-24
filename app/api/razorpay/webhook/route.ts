@@ -6,6 +6,7 @@ import {
   PaymentReconciliationError,
 } from "@/lib/payment-reconciliation";
 import { verifyWebhookSignature } from "@/lib/razorpay-signatures";
+import { sendTaxiPaymentNotifications } from "@/lib/whatsapp";
 import Enquiry from "@/models/Enquiry";
 import Payment from "@/models/Payment";
 
@@ -51,6 +52,17 @@ export async function POST(request: Request) {
       const paymentRecord = await Payment.findOne({ razorpayQrCodeId: qrCodeEntity.id });
       if (!paymentRecord) return NextResponse.json({ received: true });
       if (eventId && paymentRecord.webhookEventIds.includes(eventId)) {
+        if (
+          paymentRecord.paymentStatus === "success" &&
+          paymentRecord.razorpayPaymentId === paymentEntity.id
+        ) {
+          await sendTaxiPaymentNotifications(
+            paymentRecord._id.toString(),
+            paymentEntity.id,
+            "SUCCESS",
+            { retryFailed: true }
+          );
+        }
         return NextResponse.json({ received: true, duplicate: true });
       }
 
@@ -75,6 +87,17 @@ export async function POST(request: Request) {
       const paymentRecord = await Payment.findOne({ razorpayOrderId: paymentEntity.order_id });
       if (!paymentRecord) return NextResponse.json({ received: true });
       if (eventId && paymentRecord.webhookEventIds.includes(eventId)) {
+        if (
+          paymentRecord.paymentStatus === "success" &&
+          paymentRecord.razorpayPaymentId === paymentEntity.id
+        ) {
+          await sendTaxiPaymentNotifications(
+            paymentRecord._id.toString(),
+            paymentEntity.id,
+            "SUCCESS",
+            { retryFailed: true }
+          );
+        }
         return NextResponse.json({ received: true, duplicate: true });
       }
 
@@ -89,12 +112,33 @@ export async function POST(request: Request) {
 
     if (event.event === "payment.failed") {
       const paymentEntity = getPaymentEntity(event.payload);
-      if (!paymentEntity || typeof paymentEntity.order_id !== "string") {
+      if (
+        !paymentEntity ||
+        typeof paymentEntity.id !== "string" ||
+        !/^pay_[A-Za-z0-9]+$/.test(paymentEntity.id) ||
+        typeof paymentEntity.order_id !== "string"
+      ) {
         return NextResponse.json({ error: "Webhook payment details are missing." }, { status: 400 });
       }
       const payment = await Payment.findOne({ razorpayOrderId: paymentEntity.order_id });
       if (!payment) return NextResponse.json({ received: true });
+      if (
+        paymentEntity.status !== "failed" ||
+        paymentEntity.order_id !== payment.razorpayOrderId ||
+        paymentEntity.amount !== payment.amountPaise ||
+        paymentEntity.currency !== payment.currency
+      ) {
+        return NextResponse.json({ error: "Webhook payment details do not match the order." }, { status: 400 });
+      }
       if (eventId && payment.webhookEventIds.includes(eventId)) {
+        if (payment.paymentStatus !== "success") {
+          await sendTaxiPaymentNotifications(
+            payment._id.toString(),
+            paymentEntity.id,
+            "FAILED",
+            { retryFailed: true }
+          );
+        }
         return NextResponse.json({ received: true, duplicate: true });
       }
 
@@ -120,6 +164,11 @@ export async function POST(request: Request) {
             { $set: { bookingStatus: "pending" } }
           );
         }
+        await sendTaxiPaymentNotifications(
+          payment._id.toString(),
+          paymentEntity.id,
+          "FAILED"
+        );
       } else if (eventId) {
         await Payment.updateOne({ _id: payment._id }, { $addToSet: { webhookEventIds: eventId } });
       }

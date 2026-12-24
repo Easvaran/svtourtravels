@@ -166,6 +166,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
   const [bookingId, setBookingId] = useState("");
   const [paymentType, setPaymentType] = useState<"enquiry" | "advance" | "full">("advance");
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
   const [checkoutStarted, setCheckoutStarted] = useState(false);
 
   const resetForm = () => {
@@ -193,6 +194,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
     setStep(1);
     setPaymentType("advance");
     setTermsAccepted(false);
+    setWhatsappConsent(false);
     setCheckoutStarted(false);
     setIsSubmitted(false);
     // Generate a new booking ID for the next booking
@@ -890,9 +892,9 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className={labelClasses}>Pickup Details</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className={labelClasses}>Date</label>
                 <div className="relative">
                   <Calendar size={16} className={cn("absolute left-3 top-1/2 -translate-y-1/2", errors.date ? "text-red-400" : "text-gray-400")} />
                   <input
@@ -905,6 +907,9 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                   />
                   {errors.date && <span className={errorTextClasses}>{errors.date}</span>}
                 </div>
+              </div>
+              <div className="space-y-1">
+                <label className={labelClasses}>Time</label>
                 <div className="relative">
                   <Clock size={16} className={cn("absolute left-3 top-1/2 -translate-y-1/2", errors.time ? "text-red-400" : "text-gray-400")} />
                   <input
@@ -1137,12 +1142,21 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                     />
                     <span>I have reviewed my journey and fare details and agree to proceed with secure Razorpay payment.</span>
                   </label>
+                  <label className="flex items-start gap-2.5 text-xs leading-snug text-gray-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={whatsappConsent}
+                      onChange={(event) => setWhatsappConsent(event.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[#10b981] shrink-0"
+                    />
+                    <span>I agree to receive WhatsApp payment updates at my booking mobile number.</span>
+                  </label>
                   <PaymentButton
                     booking={{
                       name: formData.name,
                       phone: normalizePhoneNumber(formData.phone),
                       whatsappNumber: normalizePhoneNumber(formData.phone),
-                      whatsappConsent: false,
+                      whatsappConsent,
                       email: "",
                       pickupCity: formData.pickupCity,
                       dropCity: formData.dropCity,

@@ -18,5 +18,8 @@ export const requiresAdminForApi = (path: string, method: string) => {
   ) {
     return method !== "GET" && method !== "HEAD";
   }
+  if (path === "/api/popular-routes" || path.startsWith("/api/popular-routes/")) {
+    return method !== "GET" && method !== "HEAD";
+  }
   return false;
 };

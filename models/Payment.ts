@@ -34,6 +34,22 @@ const PaymentSchema = new Schema(
     razorpayQrCodeCreationStartedAt: { type: Date },
     razorpayPaymentId: { type: String },
     signatureVerifiedAt: { type: Date },
+    whatsappNotifications: {
+      type: [{
+        paymentId: { type: String, required: true },
+        recipient: { type: String, enum: ["customer", "owner"], required: true },
+        phoneNumber: { type: String, default: "" },
+        status: {
+          type: String,
+          enum: ["sending", "sent", "delivered", "read", "failed"],
+          required: true,
+        },
+        messageId: { type: String, default: "" },
+        lastError: { type: String, default: "" },
+        attemptedAt: { type: Date, required: true },
+      }],
+      default: [],
+    },
   },
   { timestamps: true }
 );

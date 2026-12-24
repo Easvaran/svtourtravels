@@ -13,7 +13,8 @@ import {
   Menu,
   Car,
   IndianRupee,
-  Star
+  Star,
+  MapPin
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,7 @@ import { useSettings } from "@/lib/SettingsContext";
 const sidebarLinks = [
   { name: "Dashboard", href: "/admin", icon: LayoutDashboard },
   { name: "Manage Tours", href: "/admin/tours", icon: Map },
+  { name: "Popular Routes", href: "/admin/popular-routes", icon: MapPin },
   { name: "Manage Vehicles", href: "/admin/vehicles", icon: Car },
   { name: "Manage Services", href: "/admin/services", icon: Settings },
   { name: "Manage Payments", href: "/admin/payments", icon: IndianRupee },
