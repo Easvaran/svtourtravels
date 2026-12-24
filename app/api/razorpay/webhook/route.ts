@@ -35,6 +35,10 @@ export async function POST(request: Request) {
   }
 
   const eventId = request.headers.get("x-razorpay-event-id") || "";
+  console.info("Razorpay webhook received.", {
+    event: event.event,
+    eventIdPresent: Boolean(eventId),
+  });
   try {
     await connectDB();
     if (event.event === "qr_code.credited") {

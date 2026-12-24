@@ -186,6 +186,51 @@ test("payment failure notifications reach only the owner when customer consent i
   });
 });
 
+test("missing owner number falls back to the SV Tours WhatsApp recipient", async (t) => {
+  const originalFetch = global.fetch;
+  const requests = [];
+  global.fetch = async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return { ok: true, status: 200, json: async () => ({ messages: [{ id: "wamid.owner-fallback" }] }) };
+  };
+  t.after(() => {
+    global.fetch = originalFetch;
+  });
+
+  await withEnvironment({ ...requiredWhatsAppEnvironment, WHATSAPP_OWNER_NUMBER: "" }, async () => {
+    const harness = createWhatsAppHarness({ consent: false });
+    const results = await harness.sender.sendTaxiPaymentNotifications(
+      "payment-record-1",
+      "pay_failed_456",
+      "FAILED"
+    );
+    assert.deepEqual(requests.map((request) => request.to), ["918668076871"]);
+    assert.deepEqual(results, [{ recipient: "owner", status: "sent" }]);
+  });
+});
+
+test("formatted owner number is normalized before template send", async (t) => {
+  const originalFetch = global.fetch;
+  const requests = [];
+  global.fetch = async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return { ok: true, status: 200, json: async () => ({ messages: [{ id: "wamid.owner-formatted" }] }) };
+  };
+  t.after(() => {
+    global.fetch = originalFetch;
+  });
+
+  await withEnvironment({ ...requiredWhatsAppEnvironment, WHATSAPP_OWNER_NUMBER: "+91 86680 76871" }, async () => {
+    const harness = createWhatsAppHarness({ consent: false });
+    await harness.sender.sendTaxiPaymentNotifications(
+      "payment-record-1",
+      "pay_failed_456",
+      "FAILED"
+    );
+    assert.deepEqual(requests.map((request) => request.to), ["918668076871"]);
+  });
+});
+
 test("payment_failed template reaches the opted-in customer booking mobile", async (t) => {
   const originalFetch = global.fetch;
   const requests = [];

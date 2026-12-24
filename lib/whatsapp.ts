@@ -9,6 +9,8 @@ type PaymentNotificationStatus = "SUCCESS" | "FAILED";
 type PaymentNotificationRecipient = "customer" | "owner";
 type DeliveryStatus = "sending" | "sent" | "delivered" | "read" | "failed";
 
+const SV_TOURS_WHATSAPP_NUMBER = "+918668076871";
+
 export async function sendTaxiBookingConfirmation(
   bookingId: string,
   options: { retryUnknownDelivery?: boolean } = {}
@@ -186,21 +188,24 @@ export async function sendTaxiPaymentNotifications(
   const templateName = paymentStatus === "SUCCESS"
     ? process.env.WHATSAPP_PAYMENT_SUCCESS_TEMPLATE_NAME
     : process.env.WHATSAPP_PAYMENT_FAILED_TEMPLATE_NAME;
-  const ownerNumber = process.env.WHATSAPP_OWNER_NUMBER?.trim() || "";
+  const configuredOwnerNumber = process.env.WHATSAPP_OWNER_NUMBER?.trim() || "";
+  const ownerNumber = normalizeRecipientPhone(configuredOwnerNumber) || SV_TOURS_WHATSAPP_NUMBER;
   const language = process.env.WHATSAPP_TEMPLATE_LANGUAGE || "en";
   if (!accessToken || !phoneNumberId || !templateName) {
     throw new Error("WhatsApp payment notifications are not configured.");
   }
   if (!razorpayPaymentId) throw new Error("Razorpay payment ID is required for WhatsApp notifications.");
 
-  const recipients: Array<{ recipient: PaymentNotificationRecipient; phoneNumber: string }> = [];
-  if (isE164(ownerNumber)) recipients.push({ recipient: "owner", phoneNumber: ownerNumber });
+  const recipients: Array<{ recipient: PaymentNotificationRecipient; phoneNumber: string }> = [
+    { recipient: "owner", phoneNumber: ownerNumber },
+  ];
   if (booking.whatsappConsent) {
+    const customerNumber = typeof booking.whatsappNumber === "string" && booking.whatsappNumber.trim()
+      ? booking.whatsappNumber.trim()
+      : booking.phone;
     recipients.push({
       recipient: "customer",
-      phoneNumber: typeof booking.whatsappNumber === "string" && booking.whatsappNumber.trim()
-        ? booking.whatsappNumber.trim()
-        : booking.phone,
+      phoneNumber: normalizeRecipientPhone(customerNumber) || customerNumber,
     });
   }
 
@@ -296,6 +301,11 @@ export async function sendTaxiPaymentNotifications(
         const message = errorCode
           ? `WhatsApp API error ${errorCode}.`
           : `WhatsApp API returned ${response.status}.`;
+        console.error("WhatsApp payment template API error.", {
+          recipient: target.recipient,
+          responseStatus: response.status,
+          errorCode: errorCode || null,
+        });
         await updatePaymentNotification(paymentRecordId, razorpayPaymentId, target.recipient, status, "", message);
         if (target.recipient === "customer") {
           await updateCustomerWhatsAppStatus(booking._id, status, "", message);
@@ -307,6 +317,12 @@ export async function sendTaxiPaymentNotifications(
       const messageId = getWhatsAppMessageId(payload);
       const status: DeliveryStatus = messageId ? "sent" : "sending";
       const message = messageId ? "" : "Delivery result is unknown; verify WhatsApp status before retrying.";
+      console.info("WhatsApp payment template send result.", {
+        recipient: target.recipient,
+        responseStatus: response.status,
+        status,
+        messageIdPresent: Boolean(messageId),
+      });
       await updatePaymentNotification(paymentRecordId, razorpayPaymentId, target.recipient, status, messageId, message);
       if (target.recipient === "customer") {
         await updateCustomerWhatsAppStatus(booking._id, status, messageId, message);
@@ -418,6 +434,13 @@ async function updateCustomerWhatsAppStatus(
       },
     }
   );
+}
+
+function normalizeRecipientPhone(value: string) {
+  const compact = value.trim().replace(/[\s()-]/g, "");
+  if (/^\+[1-9]\d{7,14}$/.test(compact)) return compact;
+  if (/^\d{10}$/.test(compact)) return `+91${compact}`;
+  return "";
 }
 
 function getWhatsAppMessageId(payload: unknown) {
