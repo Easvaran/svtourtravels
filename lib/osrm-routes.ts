@@ -15,7 +15,9 @@ export class OSRMRoutesError extends Error {
     message: string,
     readonly httpStatus?: number,
     readonly providerStatus?: string,
-    readonly accessDenied = false
+    readonly accessDenied = false,
+    readonly providerHost?: string,
+    readonly providerPath?: string
   ) {
     super(message);
     this.name = "OSRMRoutesError";
@@ -24,6 +26,16 @@ export class OSRMRoutesError extends Error {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+
+const sanitizeProviderResponse = (value: string) => {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  if (!normalized) return undefined;
+
+  return normalized
+    .replace(/(Bearer\s+)[A-Za-z0-9._~-]+/gi, "$1[REDACTED]")
+    .replace(/([?&](?:api[_-]?key|key|token)=)[^&\s]+/gi, "$1[REDACTED]")
+    .slice(0, 500);
+};
 
 const hasValidWaypoint = (waypoint: RouteWaypoint) =>
   Boolean(
@@ -54,9 +66,12 @@ const getRoutingUrl = () => {
     throw new OSRMRoutesError("The public demo OSRM server is not configured for production use.");
   }
 
+  const routePath = "/route/v1/driving";
   url.pathname = url.pathname.replace(/\/+$/, "");
-  if (!url.pathname.endsWith("/route/v1/driving")) {
-    url.pathname = `${url.pathname}/route/v1/driving`;
+  if (url.pathname.toLowerCase().endsWith(routePath)) {
+    url.pathname = url.pathname.replace(/(?:\/route\/v1\/driving)+$/i, routePath);
+  } else {
+    url.pathname = `${url.pathname}${routePath}`;
   }
   return url;
 };
@@ -74,22 +89,42 @@ export async function computeDrivingRoute(origin: RouteWaypoint, destination: Ro
   url.searchParams.set("steps", "false");
 
   const apiKey = process.env.OSRM_API_KEY?.trim();
-  const response = await fetch(url.toString(), {
-    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+      cache: "no-store",
+    });
+  } catch (error) {
+    throw new OSRMRoutesError(
+      "OSRM routing request failed.",
+      undefined,
+      sanitizeProviderResponse(error instanceof Error ? error.message : String(error)),
+      false,
+      url.hostname,
+      url.pathname
+    );
+  }
+  const responseText = await response.text();
 
   if (!response.ok) {
     const accessDenied = response.status === 401 || response.status === 403;
     throw new OSRMRoutesError(
       accessDenied ? "OSRM routing access was denied." : "OSRM could not calculate a driving route.",
       response.status,
-      undefined,
-      accessDenied
+      sanitizeProviderResponse(responseText),
+      accessDenied,
+      url.hostname,
+      url.pathname
     );
   }
 
-  const data: unknown = await response.json();
+  let data: unknown;
+  try {
+    data = JSON.parse(responseText);
+  } catch {
+    throw new OSRMRoutesError("OSRM returned an invalid response.", 502);
+  }
   const routes = isRecord(data) && Array.isArray(data.routes) ? data.routes : [];
   const route = routes[0];
   const distanceMeters = isRecord(route) ? route.distance : undefined;

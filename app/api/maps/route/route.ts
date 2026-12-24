@@ -109,9 +109,17 @@ export async function POST(request: Request) {
       console.error("OSRM routing request failed.", {
         httpStatus: error.httpStatus,
         providerStatus: error.providerStatus,
+        providerHost: error.providerHost,
+        providerPath: error.providerPath,
       });
       return NextResponse.json(
-        { error: message, upstreamStatus: error.httpStatus, providerStatus: error.providerStatus },
+        {
+          error: message,
+          upstreamStatus: error.httpStatus,
+          providerStatus: error.providerStatus,
+          providerHost: error.providerHost,
+          providerPath: error.providerPath,
+        },
         { status: error.httpStatus === 422 ? 422 : 502 }
       );
     }
