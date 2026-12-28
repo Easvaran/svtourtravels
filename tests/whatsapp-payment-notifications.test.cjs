@@ -119,6 +119,64 @@ function createWhatsAppHarness({ consent = true } = {}) {
   return { sender, payment, booking };
 }
 
+test("successful booking send without a message ID remains sending", async (t) => {
+  const originalFetch = global.fetch;
+  let fetchCalls = 0;
+  global.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: true, status: 200, json: async () => ({ messages: [{}] }) };
+  };
+  t.after(() => {
+    global.fetch = originalFetch;
+  });
+
+  const booking = {
+    _id: "booking-record-1",
+    recordType: "taxi_booking",
+    whatsappConsent: true,
+    whatsappStatus: "pending",
+    whatsappNumber: "+15559876543",
+    name: "Actual Test Customer",
+    bookingReference: "SVT-0123456789ABCDEF",
+    pickupCity: "Chennai",
+    dropCity: "Bengaluru",
+    travelDate: "2027-01-15",
+    vehicleName: "Test Sedan",
+    paidAmount: 35000,
+    save: async () => {},
+  };
+  const Enquiry = {
+    findOne: async () => booking,
+    findOneAndUpdate: async (_filter, update) => {
+      Object.assign(booking, update.$set);
+      booking.whatsappAttemptCount = (booking.whatsappAttemptCount || 0) + update.$inc.whatsappAttemptCount;
+      return booking;
+    },
+  };
+  const sender = loadTypeScriptModule("lib/whatsapp.ts", {
+    "@/lib/mongodb": { default: async () => {} },
+    "@/lib/whatsapp-retry": {
+      getWhatsAppRetryCutoff: () => new Date(),
+      isWhatsAppRetryable: () => false,
+    },
+    "@/models/Enquiry": { default: Enquiry },
+    "@/models/Payment": { default: {} },
+  });
+
+  await withEnvironment({
+    WHATSAPP_ACCESS_TOKEN: "test-access-token",
+    WHATSAPP_PHONE_NUMBER_ID: "test-phone-number-id",
+    WHATSAPP_BUSINESS_ACCOUNT_ID: "test-business-account-id",
+    WHATSAPP_TEMPLATE_NAME: "booking_confirmation",
+  }, async () => {
+    const result = await sender.sendTaxiBookingConfirmation("booking-record-1");
+    assert.equal(result.status, "sending");
+    assert.equal(booking.whatsappStatus, "sending");
+    assert.match(booking.whatsappLastError, /Delivery result is unknown/);
+    assert.equal(fetchCalls, 1);
+  });
+});
+
 test("verified payment notifications reach the opted-in customer and owner once with booking details", async (t) => {
   const originalFetch = global.fetch;
   const requests = [];
@@ -156,6 +214,50 @@ test("verified payment notifications reach the opted-in customer and owner once 
       "pay_456",
     ]);
   });
+});
+
+test("payment notifications require only template data and recipient routing", async (t) => {
+  const originalFetch = global.fetch;
+  const requests = [];
+  global.fetch = async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return { ok: true, status: 200, json: async () => ({ messages: [{ id: `wamid.${requests.length}` }] }) };
+  };
+  t.after(() => {
+    global.fetch = originalFetch;
+  });
+
+  await withEnvironment(requiredWhatsAppEnvironment, async () => {
+    for (const paymentStatus of ["SUCCESS", "FAILED"]) {
+      const harness = createWhatsAppHarness();
+      for (const field of ["phone", "pickupCity", "dropCity", "travelDate", "time", "vehicleName", "totalAmount"]) {
+        delete harness.booking[field];
+      }
+
+      const results = await harness.sender.sendTaxiPaymentNotifications(
+        "payment-record-1",
+        `pay_${paymentStatus.toLowerCase()}`,
+        paymentStatus
+      );
+
+      assert.deepEqual(results.map((result) => result.status), ["sent", "sent"]);
+    }
+  });
+
+  assert.deepEqual(requests.map((request) => request.template.name), [
+    "payment_success",
+    "payment_success",
+    "payment_failed",
+    "payment_failed",
+  ]);
+  assert.deepEqual(
+    requests[0].template.components[0].parameters.map((parameter) => parameter.text),
+    ["Actual Test Customer", "INR 35,000.00", "SVT-0123456789ABCDEF", "pay_success"]
+  );
+  assert.deepEqual(
+    requests[2].template.components[0].parameters.map((parameter) => parameter.text),
+    ["Actual Test Customer", "INR 35,000.00", "SVT-0123456789ABCDEF"]
+  );
 });
 
 test("payment failure notifications reach only the owner when customer consent is absent", async (t) => {
@@ -538,7 +640,9 @@ test("WhatsApp delivery callbacks update per-payment notification tracking", asy
     else process.env[secretName] = originalSecret;
   });
 
+  const enquiryUpdates = [];
   const updates = [];
+  const stored = { bookingStatus: "sending", notificationStatus: "sending" };
   const handler = loadTypeScriptModule("app/api/whatsapp/webhook/route.ts", {
     "next/server": {
       NextResponse: {
@@ -546,11 +650,25 @@ test("WhatsApp delivery callbacks update per-payment notification tracking", asy
       },
     },
     "@/lib/mongodb": { default: async () => {} },
-    "@/models/Enquiry": { default: { updateOne: async () => ({ modifiedCount: 1 }) } },
+    "@/models/Enquiry": {
+      default: {
+        updateOne: async (filter, update) => {
+          enquiryUpdates.push([filter, update]);
+          if (filter.whatsappStatus.$in.includes(stored.bookingStatus)) {
+            stored.bookingStatus = update.$set.whatsappStatus;
+          }
+          return { modifiedCount: 1 };
+        },
+      },
+    },
     "@/models/Payment": {
       default: {
         updateMany: async (...args) => {
           updates.push(args);
+          const eligibleStatuses = args[2].arrayFilters[0]["notification.status"].$in;
+          if (eligibleStatuses.includes(stored.notificationStatus)) {
+            stored.notificationStatus = args[1].$set["whatsappNotifications.$[notification].status"];
+          }
           return { modifiedCount: 1 };
         },
       },
@@ -560,7 +678,13 @@ test("WhatsApp delivery callbacks update per-payment notification tracking", asy
     entry: [{
       changes: [{
         value: {
-          statuses: [{ id: "wamid.payment-customer", status: "delivered" }],
+          statuses: [
+            { id: "wamid.payment-customer", status: "failed" },
+            { id: "wamid.payment-customer", status: "read" },
+            { id: "wamid.payment-customer", status: "delivered" },
+            { id: "wamid.payment-customer", status: "sent" },
+            { id: "wamid.payment-customer", status: "failed" },
+          ],
         },
       }],
     }],
@@ -575,10 +699,21 @@ test("WhatsApp delivery callbacks update per-payment notification tracking", asy
   });
 
   assert.equal(response.status, 200);
-  assert.equal(updates.length, 1);
-  assert.deepEqual(updates[0][0], { "whatsappNotifications.messageId": "wamid.payment-customer" });
+  assert.equal(enquiryUpdates.length, 5);
+  assert.equal(updates.length, 5);
+  assert.equal(stored.bookingStatus, "read");
+  assert.equal(stored.notificationStatus, "read");
+  assert.deepEqual(enquiryUpdates[0][0].whatsappStatus.$in, ["sending", "sent", "failed"]);
+  assert.deepEqual(enquiryUpdates[1][0].whatsappStatus.$in, ["sending", "sent", "delivered", "read", "failed"]);
+  assert.deepEqual(enquiryUpdates[2][0].whatsappStatus.$in, ["sending", "sent", "delivered", "failed"]);
+  assert.deepEqual(enquiryUpdates[3][0].whatsappStatus.$in, ["sending", "sent"]);
+  assert.deepEqual(enquiryUpdates[4][0].whatsappStatus.$in, ["sending", "sent", "failed"]);
+  assert.deepEqual(
+    updates[1][2].arrayFilters[0]["notification.status"].$in,
+    ["sending", "sent", "delivered", "read", "failed"]
+  );
   assert.equal(
-    updates[0][1].$set["whatsappNotifications.$[notification].status"],
-    "delivered"
+    updates[1][1].$set["whatsappNotifications.$[notification].status"],
+    "read"
   );
 });

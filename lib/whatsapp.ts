@@ -137,7 +137,7 @@ export async function sendTaxiBookingConfirmation(
       claimed.whatsappStatus = "sending";
       claimed.whatsappLastError = "Delivery result is unknown; verify WhatsApp status before retrying.";
       await claimed.save();
-      return { status: "failed" as const };
+      return { status: "sending" as const };
     }
     claimed.whatsappMessageId = messageId;
     claimed.whatsappStatus = "sent";
@@ -168,18 +168,7 @@ export async function sendTaxiPaymentNotifications(
     recordType: "taxi_booking",
   });
   if (!booking) throw new Error("Taxi booking was not found for the payment.");
-  if (
-    !booking.name?.trim() ||
-    !booking.phone?.trim() ||
-    !booking.bookingReference?.trim() ||
-    !booking.pickupCity?.trim() ||
-    !booking.dropCity?.trim() ||
-    !booking.travelDate?.trim() ||
-    !booking.time?.trim() ||
-    !booking.vehicleName?.trim() ||
-    !Number.isFinite(Number(booking.totalAmount)) ||
-    Number(booking.totalAmount) < 0
-  ) {
+  if (!booking.name?.trim() || !booking.bookingReference?.trim()) {
     throw new Error("Required customer or booking details are missing for WhatsApp notification.");
   }
 

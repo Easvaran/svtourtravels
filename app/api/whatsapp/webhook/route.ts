@@ -48,6 +48,7 @@ export async function POST(request: Request) {
           recordType: "taxi_booking",
           whatsappConsent: true,
           whatsappMessageId: update.messageId,
+          whatsappStatus: { $in: allowedPreviousStatuses(update.status) },
         },
         {
           $set: {
@@ -64,7 +65,12 @@ export async function POST(request: Request) {
             "whatsappNotifications.$[notification].lastError": lastError,
           },
         },
-        { arrayFilters: [{ "notification.messageId": update.messageId }] }
+        {
+          arrayFilters: [{
+            "notification.messageId": update.messageId,
+            "notification.status": { $in: allowedPreviousStatuses(update.status) },
+          }],
+        }
       );
     }
     return NextResponse.json({ received: true });
@@ -73,6 +79,19 @@ export async function POST(request: Request) {
       name: error instanceof Error ? error.name : "UnknownError",
     });
     return NextResponse.json({ error: "Webhook processing failed." }, { status: 500 });
+  }
+}
+
+function allowedPreviousStatuses(status: "sent" | "delivered" | "read" | "failed") {
+  switch (status) {
+    case "sent":
+      return ["sending", "sent"];
+    case "delivered":
+      return ["sending", "sent", "delivered", "failed"];
+    case "read":
+      return ["sending", "sent", "delivered", "read", "failed"];
+    case "failed":
+      return ["sending", "sent", "failed"];
   }
 }
 

@@ -137,7 +137,7 @@ const Footer = () => {
       <div className="max-w-7xl mx-auto px-4 pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-[13px] text-white font-bold">
         <p>© {new Date().getFullYear()} {settings.websiteName.toUpperCase()}. All Rights Reserved.</p>
         <div className="flex space-x-8">
-          <Link href="#" className="text-white hover:text-[#00bcd4] transition-colors">Privacy Policy</Link>
+          <Link href="/privacy-policy" className="text-white hover:text-[#00bcd4] transition-colors">Privacy Policy</Link>
           <Link href="#" className="text-white hover:text-[#00bcd4] transition-colors">Terms & Conditions</Link>
         </div>
       </div>
