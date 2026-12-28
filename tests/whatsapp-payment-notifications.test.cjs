@@ -255,8 +255,8 @@ test("payment notifications require only template data and recipient routing", a
     ["Actual Test Customer", "INR 35,000.00", "SVT-0123456789ABCDEF", "pay_success"]
   );
   assert.deepEqual(
-    requests[2].template.components[0].parameters.map((parameter) => parameter.text),
-    ["Actual Test Customer", "INR 35,000.00", "SVT-0123456789ABCDEF"]
+    requests[2].template.components[1].parameters.map((parameter) => parameter.text),
+    ["Actual Test Customer", "35,000.00", "SVT-0123456789ABCDEF"]
   );
 });
 
@@ -281,9 +281,14 @@ test("payment failure notifications reach only the owner when customer consent i
     assert.deepEqual(requests.map((request) => request.to), ["15551234567"]);
     assert.deepEqual(results, [{ recipient: "owner", status: "sent" }]);
     assert.equal(requests[0].template.name, "payment_failed");
+    assert.deepEqual(requests[0].template.components.map((component) => component.type), ["header", "body"]);
+    assert.equal(
+      requests[0].template.components[0].parameters[0].image.link,
+      "https://www.svtourandtravels.com/opengraph-image"
+    );
     assert.deepEqual(
-      requests[0].template.components[0].parameters.map((parameter) => parameter.text),
-      ["Actual Test Customer", "INR 35,000.00", "SVT-0123456789ABCDEF"]
+      requests[0].template.components[1].parameters.map((parameter) => parameter.text),
+      ["Actual Test Customer", "35,000.00", "SVT-0123456789ABCDEF"]
     );
   });
 });
@@ -351,8 +356,16 @@ test("payment_failed template reaches the opted-in customer booking mobile", asy
     assert.deepEqual(requests.map((request) => request.template.name), ["payment_failed", "payment_failed"]);
     for (const request of requests) {
       assert.deepEqual(
-        request.template.components[0].parameters.map((parameter) => parameter.text),
-        ["Actual Test Customer", "INR 35,000.00", "SVT-0123456789ABCDEF"]
+        request.template.components.map((component) => component.type),
+        ["header", "body"]
+      );
+      assert.equal(
+        request.template.components[0].parameters[0].image.link,
+        "https://www.svtourandtravels.com/opengraph-image"
+      );
+      assert.deepEqual(
+        request.template.components[1].parameters.map((parameter) => parameter.text),
+        ["Actual Test Customer", "35,000.00", "SVT-0123456789ABCDEF"]
       );
     }
   });
@@ -378,6 +391,42 @@ test("missing WhatsApp configuration never reports notifications as sent", async
     assert.equal(fetchCalls, 0);
     assert.deepEqual(harness.payment.whatsappNotifications, []);
   });
+});
+
+test("Meta payment_failed parameter errors log details without personal data", async (t) => {
+  const originalFetch = global.fetch;
+  const originalConsoleError = console.error;
+  const loggedErrors = [];
+  global.fetch = async () => ({
+    ok: false,
+    status: 400,
+    json: async () => ({
+      error: {
+        code: 132012,
+        error_data: { details: "Variable parameter values formatted incorrectly." },
+      },
+    }),
+  });
+  console.error = (...args) => loggedErrors.push(args);
+  t.after(() => {
+    global.fetch = originalFetch;
+    console.error = originalConsoleError;
+  });
+
+  await withEnvironment(requiredWhatsAppEnvironment, async () => {
+    const harness = createWhatsAppHarness({ consent: false });
+    await assert.rejects(
+      harness.sender.sendTaxiPaymentNotifications("payment-record-1", "pay_failed_456", "FAILED"),
+      /One or more WhatsApp payment notifications failed/
+    );
+  });
+
+  assert.equal(loggedErrors.length, 1);
+  const fields = loggedErrors[0][1];
+  assert.equal(fields.errorCode, "132012");
+  assert.equal(fields.errorDetails, "Variable parameter values formatted incorrectly.");
+  assert.equal(Object.hasOwn(fields, "phoneNumber"), false);
+  assert.equal(Object.hasOwn(fields, "parameters"), false);
 });
 
 function makeWebhookRequest(rawBody, signature, eventId) {

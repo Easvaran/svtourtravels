@@ -207,10 +207,26 @@ export async function sendTaxiPaymentNotifications(
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+  const failedAmount = amountInRupees.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
   const parameterValues = paymentStatus === "SUCCESS"
     ? [booking.name, amount, booking.bookingReference, razorpayPaymentId]
-    : [booking.name, amount, booking.bookingReference];
+    : [booking.name, failedAmount, booking.bookingReference];
   const parameters = parameterValues.map((text) => ({ type: "text", text: String(text) }));
+  const templateComponents = paymentStatus === "FAILED"
+    ? [
+        {
+          type: "header",
+          parameters: [{
+            type: "image",
+            image: { link: "https://www.svtourandtravels.com/opengraph-image" },
+          }],
+        },
+        { type: "body", parameters },
+      ]
+    : [{ type: "body", parameters }];
 
   for (const target of recipients) {
     const claimed = await claimPaymentNotification(
@@ -273,10 +289,7 @@ export async function sendTaxiPaymentNotifications(
             template: {
               name: templateName,
               language: { code: language },
-              components: [{
-                type: "body",
-                parameters,
-              }],
+              components: templateComponents,
             },
           }),
           signal: AbortSignal.timeout(20_000),
@@ -286,6 +299,7 @@ export async function sendTaxiPaymentNotifications(
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const errorCode = getWhatsAppErrorCode(payload);
+        const errorDetails = getWhatsAppErrorDetails(payload);
         const status: DeliveryStatus = response.status >= 500 ? "sending" : "failed";
         const message = errorCode
           ? `WhatsApp API error ${errorCode}.`
@@ -294,6 +308,7 @@ export async function sendTaxiPaymentNotifications(
           recipient: target.recipient,
           responseStatus: response.status,
           errorCode: errorCode || null,
+          errorDetails: errorDetails || null,
         });
         await updatePaymentNotification(paymentRecordId, razorpayPaymentId, target.recipient, status, "", message);
         if (target.recipient === "customer") {
@@ -446,4 +461,14 @@ function getWhatsAppErrorCode(payload: unknown) {
   if (!error || typeof error !== "object") return "";
   const code = (error as { code?: unknown }).code;
   return typeof code === "number" || typeof code === "string" ? String(code) : "";
+}
+
+function getWhatsAppErrorDetails(payload: unknown) {
+  if (!payload || typeof payload !== "object") return "";
+  const error = (payload as { error?: unknown }).error;
+  if (!error || typeof error !== "object") return "";
+  const errorData = (error as { error_data?: unknown }).error_data;
+  if (!errorData || typeof errorData !== "object") return "";
+  const details = (errorData as { details?: unknown }).details;
+  return typeof details === "string" ? details : "";
 }
