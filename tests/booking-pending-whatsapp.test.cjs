@@ -242,9 +242,24 @@ test("does not send when WhatsApp consent is absent", async (t) => {
 
 test("a WhatsApp API failure is recorded without throwing", async (t) => {
   const originalFetch = global.fetch;
-  global.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  const originalConsoleError = console.error;
+  const loggedErrors = [];
+  global.fetch = async () => ({
+    ok: false,
+    status: 400,
+    json: async () => ({
+      error: {
+        code: 132001,
+        error_subcode: 2388007,
+        message: "Rejected test-token +15559876543 15559876543 Test Customer SVT-0123456789ABCDEF",
+        fbtrace_id: "trace-pending-123",
+      },
+    }),
+  });
+  console.error = (...args) => loggedErrors.push(args);
   t.after(() => {
     global.fetch = originalFetch;
+    console.error = originalConsoleError;
   });
 
   await withEnvironment(senderEnvironment, async () => {
@@ -252,7 +267,16 @@ test("a WhatsApp API failure is recorded without throwing", async (t) => {
     const result = await loadWhatsAppSender().sendBookingPendingWhatsAppNotification(booking);
     assert.deepEqual(result, { status: "failed" });
     assert.equal(booking.bookingPendingWhatsAppStatus, "failed");
-    assert.match(booking.bookingPendingWhatsAppLastError, /503/);
+    assert.match(booking.bookingPendingWhatsAppLastError, /400/);
+    assert.equal(loggedErrors.length, 1);
+    assert.equal(loggedErrors[0][0], "WhatsApp booking_pending request rejected by Meta.");
+    assert.deepEqual(loggedErrors[0][1], {
+      httpStatus: 400,
+      metaErrorCode: 132001,
+      metaErrorSubcode: 2388007,
+      metaErrorMessage: "Rejected [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]",
+      fbtraceId: "trace-pending-123",
+    });
   });
 });
 

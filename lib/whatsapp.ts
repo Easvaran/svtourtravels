@@ -96,6 +96,21 @@ export async function sendBookingPendingWhatsAppNotification(booking: {
       booking.bookingPendingWhatsAppStatus = "failed";
       booking.bookingPendingWhatsAppLastError = `WhatsApp API returned ${response.status}.`;
       await booking.save().catch(() => undefined);
+      const metaError = getBookingPendingMetaError(payload);
+      const sensitiveValues = [
+        accessToken,
+        phone,
+        phone.replace(/^\+/, ""),
+        booking.name,
+        bookingReference,
+      ];
+      console.error("WhatsApp booking_pending request rejected by Meta.", {
+        httpStatus: response.status,
+        metaErrorCode: redactBookingPendingMetaValue(metaError.code, sensitiveValues),
+        metaErrorSubcode: redactBookingPendingMetaValue(metaError.subcode, sensitiveValues),
+        metaErrorMessage: redactBookingPendingMetaValue(metaError.message, sensitiveValues),
+        fbtraceId: redactBookingPendingMetaValue(metaError.fbtraceId, sensitiveValues),
+      });
       return { status: "failed" as const };
     }
 
@@ -578,4 +593,32 @@ function getWhatsAppErrorDetails(payload: unknown) {
   if (!errorData || typeof errorData !== "object") return "";
   const details = (errorData as { details?: unknown }).details;
   return typeof details === "string" ? details : "";
+}
+
+function getBookingPendingMetaError(payload: unknown) {
+  if (!payload || typeof payload !== "object") return {};
+  const error = (payload as { error?: unknown }).error;
+  if (!error || typeof error !== "object") return {};
+  const metaError = error as {
+    code?: unknown;
+    error_subcode?: unknown;
+    message?: unknown;
+    fbtrace_id?: unknown;
+  };
+  return {
+    code: typeof metaError.code === "number" || typeof metaError.code === "string" ? metaError.code : null,
+    subcode: typeof metaError.error_subcode === "number" || typeof metaError.error_subcode === "string"
+      ? metaError.error_subcode
+      : null,
+    message: typeof metaError.message === "string" ? metaError.message : null,
+    fbtraceId: typeof metaError.fbtrace_id === "string" ? metaError.fbtrace_id : null,
+  };
+}
+
+function redactBookingPendingMetaValue(value: string | number | null, sensitiveValues: string[]) {
+  if (typeof value !== "string") return value;
+  return sensitiveValues
+    .filter((sensitiveValue) => sensitiveValue.length > 0)
+    .sort((left, right) => right.length - left.length)
+    .reduce((redacted, sensitiveValue) => redacted.split(sensitiveValue).join("[REDACTED]"), value);
 }
