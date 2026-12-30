@@ -13,18 +13,28 @@ const SV_TOURS_WHATSAPP_NUMBER = "+918668076871";
 
 export async function sendBookingPendingWhatsAppNotification(booking: {
   name: string;
-  bookingReference: string;
+  bookingReference?: string | null;
   whatsappConsent: boolean;
   whatsappNumber: string;
   bookingPendingWhatsAppStatus: string;
   bookingPendingWhatsAppMessageId: string;
-  bookingPendingWhatsAppLastAttemptAt?: Date;
+  bookingPendingWhatsAppLastAttemptAt?: Date | null;
   bookingPendingWhatsAppLastError: string;
   save: () => Promise<unknown>;
 }) {
   if (!booking.whatsappConsent) return { status: "not_requested" as const };
   if (booking.bookingPendingWhatsAppStatus !== "pending") {
     return { status: booking.bookingPendingWhatsAppStatus };
+  }
+
+  const bookingReference = typeof booking.bookingReference === "string"
+    ? booking.bookingReference.trim()
+    : "";
+  if (!bookingReference) {
+    booking.bookingPendingWhatsAppStatus = "failed";
+    booking.bookingPendingWhatsAppLastError = "Booking reference is missing.";
+    await booking.save().catch(() => undefined);
+    return { status: "failed" as const };
   }
 
   const phone = typeof booking.whatsappNumber === "string" ? booking.whatsappNumber : "";
@@ -70,7 +80,7 @@ export async function sendBookingPendingWhatsAppNotification(booking: {
             language: { code: language },
             components: [{
               type: "body",
-              parameters: [booking.name, booking.bookingReference].map((text) => ({
+              parameters: [booking.name, bookingReference].map((text) => ({
                 type: "text",
                 text: String(text),
               })),
