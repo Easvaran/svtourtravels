@@ -595,10 +595,16 @@ function getWhatsAppErrorDetails(payload: unknown) {
   return typeof details === "string" ? details : "";
 }
 
-function getBookingPendingMetaError(payload: unknown) {
-  if (!payload || typeof payload !== "object") return {};
+function getBookingPendingMetaError(payload: unknown): {
+  code: string | number | null;
+  subcode: string | number | null;
+  message: string | null;
+  fbtraceId: string | null;
+} {
+  const emptyError = { code: null, subcode: null, message: null, fbtraceId: null };
+  if (!payload || typeof payload !== "object") return emptyError;
   const error = (payload as { error?: unknown }).error;
-  if (!error || typeof error !== "object") return {};
+  if (!error || typeof error !== "object") return emptyError;
   const metaError = error as {
     code?: unknown;
     error_subcode?: unknown;
