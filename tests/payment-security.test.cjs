@@ -129,6 +129,9 @@ function createBookingRouteHarness({ connectError } = {}) {
       },
       OSRMRoutesError: class OSRMRoutesError extends Error {},
     },
+    "@/lib/whatsapp": {
+      sendBookingPendingWhatsAppNotification: async () => ({ status: "sent" }),
+    },
     "@/models/Enquiry": { default: {
       findOne: async ({ clientRequestId }) => persistedBookings.get(clientRequestId) || null,
       create: async (booking) => {

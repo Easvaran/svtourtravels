@@ -1,8 +1,10 @@
+import { randomBytes } from "crypto";
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/mongodb";
 import Enquiry from "@/models/Enquiry";
 import Settings from "@/models/Settings";
 import { sendEmail } from "@/lib/mail";
+import { sendBookingPendingWhatsAppNotification } from "@/lib/whatsapp";
 
 export async function GET() {
   try {
@@ -37,13 +39,18 @@ export async function POST(req: Request) {
       }
     }
 
+    const isTaxiEnquiry = body.packageType === "taxi" && body.paymentType === "enquiry";
+    const whatsappConsent = body.whatsappConsent === true;
     const enquiry = await Enquiry.create({
       recordType: "enquiry",
+      bookingReference: isTaxiEnquiry ? `SVT-${randomBytes(8).toString("hex").toUpperCase()}` : undefined,
       name: body.name,
       phone: body.phone,
       email: typeof body.email === "string" ? body.email.slice(0, 254) : "",
       whatsappNumber: typeof body.whatsappNumber === "string" ? body.whatsappNumber.slice(0, 24) : "",
-      whatsappConsent: body.whatsappConsent === true,
+      whatsappConsent,
+      whatsappConsentAt: whatsappConsent ? new Date() : undefined,
+      bookingPendingWhatsAppStatus: isTaxiEnquiry && whatsappConsent ? "pending" : "not_requested",
       destination: body.destination,
       travelDate: body.travelDate,
       time: body.time || "",
@@ -63,6 +70,14 @@ export async function POST(req: Request) {
       remainingAmount: body.remainingAmount || 0,
       paymentStatus: "pending",
     });
+
+    if (isTaxiEnquiry && whatsappConsent) {
+      try {
+        await sendBookingPendingWhatsAppNotification(enquiry);
+      } catch {
+        console.warn("Taxi enquiry was saved, but its WhatsApp notification could not be completed.");
+      }
+    }
 
     // Send Email notification - Only send limited details as requested
     try {
@@ -118,7 +133,12 @@ export async function POST(req: Request) {
     }
     
     return NextResponse.json(
-      { message: "Enquiry submitted successfully", success: true, data: enquiry },
+      {
+        message: "Enquiry submitted successfully",
+        success: true,
+        data: enquiry,
+        ...(isTaxiEnquiry && enquiry.bookingReference ? { bookingReference: enquiry.bookingReference } : {}),
+      },
       { status: 201 }
     );
   } catch (error) {

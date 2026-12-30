@@ -11,6 +11,103 @@ type DeliveryStatus = "sending" | "sent" | "delivered" | "read" | "failed";
 
 const SV_TOURS_WHATSAPP_NUMBER = "+918668076871";
 
+export async function sendBookingPendingWhatsAppNotification(booking: {
+  name: string;
+  bookingReference: string;
+  whatsappConsent: boolean;
+  whatsappNumber: string;
+  bookingPendingWhatsAppStatus: string;
+  bookingPendingWhatsAppMessageId: string;
+  bookingPendingWhatsAppLastAttemptAt?: Date;
+  bookingPendingWhatsAppLastError: string;
+  save: () => Promise<unknown>;
+}) {
+  if (!booking.whatsappConsent) return { status: "not_requested" as const };
+  if (booking.bookingPendingWhatsAppStatus !== "pending") {
+    return { status: booking.bookingPendingWhatsAppStatus };
+  }
+
+  const phone = typeof booking.whatsappNumber === "string" ? booking.whatsappNumber : "";
+  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const templateName = process.env.WHATSAPP_BOOKING_PENDING_TEMPLATE_NAME;
+  const language = process.env.WHATSAPP_TEMPLATE_LANGUAGE || "en";
+  if (!isE164(phone) || !accessToken || !phoneNumberId || !templateName) {
+    booking.bookingPendingWhatsAppStatus = "failed";
+    booking.bookingPendingWhatsAppLastError = !isE164(phone)
+      ? "Invalid WhatsApp number."
+      : "WhatsApp booking notification is not configured.";
+    await booking.save().catch(() => undefined);
+    return { status: "failed" as const };
+  }
+
+  booking.bookingPendingWhatsAppStatus = "sending";
+  booking.bookingPendingWhatsAppLastAttemptAt = new Date();
+  booking.bookingPendingWhatsAppLastError = "";
+  try {
+    await booking.save();
+  } catch {
+    booking.bookingPendingWhatsAppStatus = "failed";
+    booking.bookingPendingWhatsAppLastError = "Could not record the WhatsApp send attempt.";
+    return { status: "failed" as const };
+  }
+
+  try {
+    const response = await fetch(
+      `https://graph.facebook.com/v23.0/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: phone.replace(/^\+/, ""),
+          type: "template",
+          template: {
+            name: templateName,
+            language: { code: language },
+            components: [{
+              type: "body",
+              parameters: [booking.name, booking.bookingReference].map((text) => ({
+                type: "text",
+                text: String(text),
+              })),
+            }],
+          },
+        }),
+        signal: AbortSignal.timeout(20_000),
+        cache: "no-store",
+      }
+    );
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      booking.bookingPendingWhatsAppStatus = "failed";
+      booking.bookingPendingWhatsAppLastError = `WhatsApp API returned ${response.status}.`;
+      await booking.save().catch(() => undefined);
+      return { status: "failed" as const };
+    }
+
+    const messageId = getWhatsAppMessageId(payload);
+    booking.bookingPendingWhatsAppStatus = messageId ? "sent" : "sending";
+    booking.bookingPendingWhatsAppMessageId = messageId;
+    booking.bookingPendingWhatsAppLastError = messageId
+      ? ""
+      : "Delivery result is unknown; verify WhatsApp status before retrying.";
+    await booking.save().catch(() => undefined);
+    return { status: booking.bookingPendingWhatsAppStatus as "sent" | "sending" };
+  } catch (error) {
+    booking.bookingPendingWhatsAppStatus = "sending";
+    booking.bookingPendingWhatsAppLastError = "Delivery result is unknown; verify WhatsApp status before retrying.";
+    await booking.save().catch(() => undefined);
+    console.error("WhatsApp booking notification request failed.", {
+      name: error instanceof Error ? error.name : "UnknownError",
+    });
+    return { status: "sending" as const };
+  }
+}
+
 export async function sendTaxiBookingConfirmation(
   bookingId: string,
   options: { retryUnknownDelivery?: boolean } = {}

@@ -6,6 +6,7 @@ import { calculateTaxiFare, normalizeE164Phone } from "@/lib/booking-pricing";
 import { createBookingAccessToken, hashBookingAccessToken, hasBookingAccess, isClientRequestId } from "@/lib/booking-security";
 import { geocodeLocation, LocationIQError } from "@/lib/locationiq";
 import { computeDrivingRoute, OSRMRoutesError } from "@/lib/osrm-routes";
+import { sendBookingPendingWhatsAppNotification } from "@/lib/whatsapp";
 import Enquiry from "@/models/Enquiry";
 import Vehicle from "@/models/Vehicle";
 
@@ -205,6 +206,7 @@ export async function POST(request: Request) {
       whatsappConsent: effectiveWhatsAppConsent,
       whatsappConsentAt: effectiveWhatsAppConsent ? new Date() : undefined,
       whatsappStatus: effectiveWhatsAppConsent ? "pending" : "not_requested",
+      bookingPendingWhatsAppStatus: effectiveWhatsAppConsent ? "pending" : "not_requested",
       email: effectiveEmail,
       destination: `Taxi from ${pickupCity.trim()} to ${dropCity.trim()}`,
       pickupCity: pickupCity.trim(),
@@ -233,6 +235,14 @@ export async function POST(request: Request) {
       ratePerKm,
       driverAllowance,
     });
+
+    if (effectiveWhatsAppConsent) {
+      try {
+        await sendBookingPendingWhatsAppNotification(booking);
+      } catch {
+        console.warn("Booking was saved, but its WhatsApp notification could not be completed.");
+      }
+    }
 
     return NextResponse.json({
       bookingReference: booking.bookingReference,

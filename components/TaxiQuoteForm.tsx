@@ -485,7 +485,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
         name: formData.name.trim(),
         phone: normalizePhoneNumber(formData.phone),
         whatsappNumber: normalizePhoneNumber(formData.phone),
-        whatsappConsent: false,
+        whatsappConsent,
         email: "",
         passengerCount: 1,
         instructions: "",
@@ -520,7 +520,7 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
       const data = await res.json();
 
       if (data.success) {
-        setBookingId(data.data?._id || bookingId);
+        setBookingId(data.data?.bookingReference || data.data?._id || bookingId);
         toast.success("Taxi enquiry submitted successfully.");
         setStep(3);
       } else {
@@ -998,6 +998,16 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                 disabled={checkoutStarted}
               />
 
+              <label className="flex items-start gap-2.5 text-xs leading-snug text-gray-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={whatsappConsent}
+                  onChange={(event) => setWhatsappConsent(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[#10b981] shrink-0"
+                />
+                <span>I agree to receive WhatsApp booking and payment updates from SV Tour &amp; Travels.</span>
+              </label>
+
               {paymentType !== "enquiry" && (
                 <div className="space-y-2.5">
                   <label className="flex items-start gap-2.5 text-xs leading-snug text-gray-600 cursor-pointer">
@@ -1008,15 +1018,6 @@ const TaxiQuoteForm = ({ className = "" }: { className?: string }) => {
                       className="mt-0.5 h-4 w-4 accent-[#10b981] shrink-0"
                     />
                     <span>I have reviewed my journey and fare details and agree to proceed with secure Razorpay payment.</span>
-                  </label>
-                  <label className="flex items-start gap-2.5 text-xs leading-snug text-gray-600 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={whatsappConsent}
-                      onChange={(event) => setWhatsappConsent(event.target.checked)}
-                      className="mt-0.5 h-4 w-4 accent-[#10b981] shrink-0"
-                    />
-                    <span>I agree to receive WhatsApp payment updates at my booking mobile number.</span>
                   </label>
                   <PaymentButton
                     booking={{
