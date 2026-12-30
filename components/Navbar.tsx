@@ -96,7 +96,7 @@ const Navbar = () => {
         {/* Contact Info */}
         <div className="hidden lg:flex items-center gap-6">
           <a 
-            href={`tel:8668076871`}
+            href={`tel:+919087737114`}
             className="flex items-center gap-3 group"
           >
             <div className="w-10 h-10 rounded-xl bg-primary/5 flex items-center justify-center text-primary group-hover:bg-primary group-hover:text-white transition-all">
@@ -104,7 +104,7 @@ const Navbar = () => {
             </div>
             <div className="flex flex-col">
               <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest leading-none mb-1">Call Us</span>
-              <span className="text-sm font-bold text-gray-900 group-hover:text-primary transition-colors">86680 76871</span>
+              <span className="text-sm font-bold text-gray-900 group-hover:text-primary transition-colors">90877 37114</span>
             </div>
           </a>
         </div>
@@ -208,13 +208,13 @@ const Navbar = () => {
                   <p className="text-xs font-medium uppercase tracking-[0.2em] text-gray-400 mb-4 text-center">Contact Us</p>
                   <div className="flex justify-center space-x-4">
                     <a 
-                      href={`tel:8668076871`}
+                      href={`tel:+919087737114`}
                       className="w-12 h-12 bg-primary/10 hover:bg-primary hover:text-white text-primary rounded-2xl flex items-center justify-center transition-all"
                     >
                       <Phone size={20} />
                     </a>
                     <a 
-                      href={`https://wa.me/918668076871`}
+                      href={`https://wa.me/919087737114`}
                       target="_blank"
                       className="w-12 h-12 bg-green-50 hover:bg-green-500 hover:text-white text-green-600 rounded-2xl flex items-center justify-center transition-all"
                     >

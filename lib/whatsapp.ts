@@ -9,7 +9,7 @@ type PaymentNotificationStatus = "SUCCESS" | "FAILED";
 type PaymentNotificationRecipient = "customer" | "owner";
 type DeliveryStatus = "sending" | "sent" | "delivered" | "read" | "failed";
 
-const SV_TOURS_WHATSAPP_NUMBER = "+918668076871";
+const SV_TOURS_WHATSAPP_NUMBER = "+919087737114";
 
 export async function sendBookingPendingWhatsAppNotification(booking: {
   name: string;
@@ -216,7 +216,7 @@ export async function sendTaxiBookingConfirmation(
     claimed.vehicleName || "Taxi",
     `INR ${amountPaid}`,
     claimed.razorpayPaymentId || "Payment verified",
-    "SV Tour & Travels: +91 86680 76871",
+    "SV Tour & Travels: +91 90877 37114",
   ];
 
   try {

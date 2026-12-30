@@ -88,12 +88,12 @@ const HeroSection = () => {
               className="w-full sm:w-auto"
             >
               <a 
-                href="tel:8668076871"
+                href="tel:+919087737114"
                 aria-label="Call SV Tour and Travels for taxi booking"
                 className="inline-flex items-center justify-center gap-3 bg-emerald-500 hover:bg-emerald-600 text-white font-bold px-8 py-4 rounded-xl transition-all hover:shadow-xl hover:-translate-y-1 active:scale-95 text-lg w-full sm:w-auto"
               >
                 <Phone size={24} />
-                Call: 86680 76871
+                Call: 90877 37114
               </a>
             </motion.div>
           </motion.div>

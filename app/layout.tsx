@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   },
 
   description:
-    "SV Tour and Travels provides reliable taxi service in Puducherry (Pondicherry). Book Chennai Airport pickup & drop, local taxi, outstation cabs, and tour packages at affordable prices. Call +91 8668076871.",
+    "SV Tour and Travels provides reliable taxi service in Puducherry (Pondicherry). Book Chennai Airport pickup & drop, local taxi, outstation cabs, and tour packages at affordable prices. Call +91 90877 37114.",
 
   keywords: [
     "Taxi Service in Puducherry",
@@ -159,7 +159,7 @@ export default function RootLayout({
                 "alternateName": "SV Tours",
                 "image": "https://www.svtourandtravels.com/icon.svg",
                 "url": "https://www.svtourandtravels.com",
-                "telephone": "+91-8668076871",
+                "telephone": "+91-9087737114",
                 "priceRange": "₹₹",
                 "address": {
                   "@type": "PostalAddress",

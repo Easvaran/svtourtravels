@@ -57,7 +57,7 @@ export default function PaymentFailedPage() {
             <span>Try payment again</span>
           </Link>
           <a 
-            href={`https://wa.me/918668076871`}
+            href={`https://wa.me/919087737114`}
             target="_blank"
             rel="noreferrer"
             className="flex items-center justify-center gap-2 border border-slate-200 bg-white text-slate-800 py-3.5 rounded-xl text-sm font-black hover:bg-slate-50 transition-colors"

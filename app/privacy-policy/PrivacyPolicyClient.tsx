@@ -29,7 +29,7 @@ function PolicySection({ id, title, children }: { id: string; title: string; chi
 
 export default function PrivacyPolicyClient() {
   const { settings } = useSettings();
-  const phone = settings.contactPhone || "+91 8668076871";
+  const phone = settings.contactPhone || "+91 90877 37114";
   const whatsapp = settings.whatsappNumber || phone;
   const email = settings.contactEmail || "info@svtourtravels.com";
   const phoneHref = phone.replace(/[^\d+]/g, "");

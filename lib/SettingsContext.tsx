@@ -31,8 +31,8 @@ const defaultSettings: Settings = {
   logoUrl: "",
   faviconUrl: "",
   contactEmail: "info@svtourtravels.com",
-  contactPhone: "+91 8668076871",
-  whatsappNumber: "+91 8668076871",
+  contactPhone: "+91 90877 37114",
+  whatsappNumber: "+91 90877 37114",
   address: "123 Travel Street, Destination City, Tamil Nadu, India 600001",
   mapIframe: "",
   socialLinks: {

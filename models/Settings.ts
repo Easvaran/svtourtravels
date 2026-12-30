@@ -6,8 +6,8 @@ const SettingsSchema = new Schema(
     logoUrl: { type: String, default: "" },
     faviconUrl: { type: String, default: "" },
     contactEmail: { type: String, default: "info@svtourtravels.com" },
-    contactPhone: { type: String, default: "+91 8668076871" },
-    whatsappNumber: { type: String, default: "+91 8668076871" },
+    contactPhone: { type: String, default: "+91 90877 37114" },
+    whatsappNumber: { type: String, default: "+91 90877 37114" },
     address: { type: String, default: "123 Travel Street, Destination City, India 600001" },
     mapIframe: { type: String, default: "" },
     socialLinks: {

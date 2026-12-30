@@ -11,7 +11,7 @@ const faqs = [
   },
   {
     question: "How much does a taxi from Puducherry to Chennai Airport cost?",
-    answer: "The cost of a taxi from Puducherry to Chennai Airport depends on the type of vehicle you choose. We offer competitive and transparent pricing with no hidden charges. You can get an instant quote by using our booking form or contacting us directly at +91 8668076871."
+    answer: "The cost of a taxi from Puducherry to Chennai Airport depends on the type of vehicle you choose. We offer competitive and transparent pricing with no hidden charges. You can get an instant quote by using our booking form or contacting us directly at +91 90877 37114."
   },
   {
     question: "Do you provide one-way taxi services?",
@@ -23,7 +23,7 @@ const faqs = [
   },
   {
     question: "How can I book a taxi with SV Tour and Travels?",
-    answer: "You can book a taxi with us in multiple ways: 1) Use our online booking form on the website, 2) Call us at +91 8668076871, 3) WhatsApp us, or 4) Send us an email. We recommend booking in advance for the best availability."
+    answer: "You can book a taxi with us in multiple ways: 1) Use our online booking form on the website, 2) Call us at +91 90877 37114, 3) WhatsApp us, or 4) Send us an email. We recommend booking in advance for the best availability."
   },
   {
     question: "Do you offer tour packages in Puducherry?",

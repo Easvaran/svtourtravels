@@ -311,7 +311,7 @@ test("missing owner number falls back to the SV Tours WhatsApp recipient", async
       "pay_failed_456",
       "FAILED"
     );
-    assert.deepEqual(requests.map((request) => request.to), ["918668076871"]);
+    assert.deepEqual(requests.map((request) => request.to), ["919087737114"]);
     assert.deepEqual(results, [{ recipient: "owner", status: "sent" }]);
   });
 });
@@ -327,14 +327,14 @@ test("formatted owner number is normalized before template send", async (t) => {
     global.fetch = originalFetch;
   });
 
-  await withEnvironment({ ...requiredWhatsAppEnvironment, WHATSAPP_OWNER_NUMBER: "+91 86680 76871" }, async () => {
+  await withEnvironment({ ...requiredWhatsAppEnvironment, WHATSAPP_OWNER_NUMBER: "+91 90877 37114" }, async () => {
     const harness = createWhatsAppHarness({ consent: false });
     await harness.sender.sendTaxiPaymentNotifications(
       "payment-record-1",
       "pay_failed_456",
       "FAILED"
     );
-    assert.deepEqual(requests.map((request) => request.to), ["918668076871"]);
+    assert.deepEqual(requests.map((request) => request.to), ["919087737114"]);
   });
 });
 

@@ -38,7 +38,7 @@ const PackageCard = ({
   };
 
   const whatsappMsg = `Hi, I am interested in the ${name} package (${category}).`;
-  const whatsappLink = `https://wa.me/918668076871?text=${encodeURIComponent(whatsappMsg)}`;
+  const whatsappLink = `https://wa.me/919087737114?text=${encodeURIComponent(whatsappMsg)}`;
 
   return (
     <motion.div
